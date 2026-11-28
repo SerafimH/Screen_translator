@@ -57,7 +57,8 @@ jobs:
         run: .\ocr_helper\.venv\Scripts\python.exe ocr_helper/download_models.py
 
       - name: Run Rust tests
-        run: cargo +stable test --locked
+        # WinRT's timed OCR passes share the runner with other OCR tests.
+        run: cargo +stable test --locked -- --test-threads=1
 
       - name: Build Windows executables
         if: github.ref_type == 'tag'
