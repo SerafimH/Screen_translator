@@ -63,6 +63,18 @@ impl Drop for ProcessingGuard {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TranslationTaskKind {
+    Scene,
+    Cursor,
+    CancelledCursor,
+}
+
+struct TranslationTask {
+    kind: TranslationTaskKind,
+    handle: JoinHandle<()>,
+}
+
 #[derive(Clone)]
 struct AppState {
     config: Arc<Mutex<AppConfig>>,
@@ -75,7 +87,7 @@ struct AppState {
     is_processing: Arc<AtomicBool>,
     last_signature: Arc<Mutex<Option<FrameSignature>>>,
     last_scene_content: Arc<Mutex<Vec<(String, ScreenRect)>>>,
-    current_task: Arc<Mutex<Option<JoinHandle<()>>>>,
+    current_task: Arc<Mutex<Option<TranslationTask>>>,
 }
 
 /// Checks whether RapidOCR helper returned valid non-garbage dialogue blocks.
@@ -245,16 +257,14 @@ impl App {
                 }
 
                 AppEvent::CycleProvider => {
-                    self.state.translator.reset_retry();
                     // Abort previous in-flight task on provider switch
-                    if let Some(prev) = self
+                    let mut slot = self
                         .state
                         .current_task
                         .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .take()
-                    {
-                        prev.abort();
+                        .unwrap_or_else(|e| e.into_inner());
+                    if let Some(prev) = slot.take() {
+                        prev.handle.abort();
                     }
 
                     // Reset FrameSignature so dialogue watcher immediately processes new frame if needed
@@ -267,6 +277,7 @@ impl App {
                     let new_provider = {
                         let mut cfg = self.state.config.lock().unwrap_or_else(|e| e.into_inner());
                         cfg.provider = cfg.provider.next();
+                        self.state.translator.reset_retry();
                         cfg.provider
                     };
 
@@ -289,7 +300,7 @@ impl App {
                         .unwrap_or_else(|e| e.into_inner())
                         .take()
                     {
-                        prev.abort();
+                        prev.handle.abort();
                     }
 
                     // Reset FrameSignature so dialogue watcher immediately processes new frame if needed
@@ -324,7 +335,7 @@ impl App {
                         .unwrap_or_else(|e| e.into_inner())
                         .take()
                     {
-                        prev.abort();
+                        prev.handle.abort();
                     }
                     *self
                         .state
@@ -337,7 +348,7 @@ impl App {
 
                 AppEvent::ResetRoi => {
                     if let Some(task) = self.state.current_task.lock().unwrap_or_else(|e| e.into_inner()).take() {
-                        task.abort();
+                        task.handle.abort();
                     }
                     *self.state.last_signature.lock().unwrap_or_else(|e| e.into_inner()) = None;
                     *self
@@ -365,18 +376,7 @@ impl App {
                     self.state.overlay.set_loading(false, Some(status));
                 }
 
-                AppEvent::ShiftReleased => {
-                    if let Some(prev) = self
-                        .state
-                        .current_task
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .take()
-                    {
-                        prev.abort();
-                    }
-                    self.state.overlay.clear_cursor_card();
-                }
+                AppEvent::ShiftReleased => self.state.release_shift(),
 
                 AppEvent::Quit => {
                     info!("Quitting application.");
@@ -390,7 +390,11 @@ impl App {
 /// Cancels any currently running task in `task_slot` by calling `abort()` and
 /// awaiting its termination inside the newly spawned task, ensuring that all resources
 /// (like `ProcessingGuard`) are fully dropped before `fut` starts.
-pub fn spawn_cancellable_task<Fut>(task_slot: &Arc<Mutex<Option<JoinHandle<()>>>>, fut: Fut)
+fn spawn_cancellable_task<Fut>(
+    task_slot: &Arc<Mutex<Option<TranslationTask>>>,
+    kind: TranslationTaskKind,
+    fut: Fut,
+)
 where
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
@@ -402,15 +406,16 @@ where
     #[cfg(test)]
     tests::after_dispatch_slot_taken();
     if let Some(prev) = &prev {
-        prev.abort();
+        prev.handle.abort();
     }
 
-    *slot_lock = Some(tokio::spawn(async move {
+    let handle = tokio::spawn(async move {
         if let Some(prev) = prev {
-            let _ = prev.await;
+            let _ = prev.handle.await;
         }
         fut.await;
-    }));
+    });
+    *slot_lock = Some(TranslationTask { kind, handle });
 }
 
 pub const CURSOR_CAPTURE_WIDTH: i32 = 1000;
@@ -511,9 +516,43 @@ pub fn is_suspicious_word(word: &str) -> bool {
 }
 
 impl AppState {
+    fn translation_config(&self) -> Result<AppConfig, String> {
+        // Keep validation and provider switching ordered with retry resets.
+        let cfg = self.config.lock().unwrap_or_else(|e| e.into_inner());
+        self.translator.validate_text_provider(&cfg)?;
+        Ok(cfg.clone())
+    }
+
+    fn release_shift(&self) {
+        let mut slot = self.current_task.lock().unwrap_or_else(|e| e.into_inner());
+        let cursor_was_current = match slot.as_mut() {
+            Some(task) if task.kind == TranslationTaskKind::Cursor => {
+                // The next dispatch can still await cancellation and the
+                // cursor's processing guard before starting another capture.
+                task.kind = TranslationTaskKind::CancelledCursor;
+                task.handle.abort();
+                true
+            }
+            _ => false,
+        };
+        self.overlay.dismiss_cursor_card(cursor_was_current);
+    }
+
+    fn update_task_overlay(&self, update: impl FnOnce(&OverlayHandle)) {
+        // Abort is asynchronous. Only the task still in the slot can
+        // publish HUD changes, using the same lock as replacement and release.
+        let slot = self.current_task.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.as_ref().is_some_and(|task| {
+            task.kind != TranslationTaskKind::CancelledCursor
+                && Some(task.handle.id()) == tokio::task::try_id()
+        }) {
+            update(&self.overlay);
+        }
+    }
+
     fn dispatch_cursor_translation_task(&self, pt: POINT) {
         let state = self.clone();
-        spawn_cancellable_task(&self.current_task, async move {
+        spawn_cancellable_task(&self.current_task, TranslationTaskKind::Cursor, async move {
             state.perform_cursor_translation(pt).await;
         });
     }
@@ -530,11 +569,16 @@ impl AppState {
         };
 
         let start_time = Instant::now();
-        let cfg = self
-            .config
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
+        let cfg = match self.translation_config() {
+            Ok(cfg) => cfg,
+            Err(error) => {
+                self.update_task_overlay(|overlay| {
+                    overlay.dismiss_cursor_card(false);
+                    overlay.set_loading(false, Some(error));
+                });
+                return;
+            }
+        };
 
         // If an active ROI was manually selected and contains the cursor, capture that ROI;
         // Otherwise capture enough vertical context for a complete manhwa
@@ -574,8 +618,9 @@ impl AppState {
 
         let capture_roi = cursor_capture_roi(pt, active, min_x, min_y, max_x, max_y);
 
-        self.overlay
-            .set_loading(true, Some("Поиск текста под курсором...".to_string()));
+        self.update_task_overlay(|overlay| {
+            overlay.set_loading(true, Some("Поиск текста под курсором...".to_string()));
+        });
 
         let capture_res =
             tokio::task::spawn_blocking(move || ScreenCapture::capture_primary(Some(capture_roi)))
@@ -585,14 +630,16 @@ impl AppState {
             Ok(Ok(f)) => f,
             Ok(Err(e)) => {
                 warn!("Capture failed for cursor translation: {}", e);
-                self.overlay
-                    .set_loading(false, Some(format!("Ошибка захвата: {}", e)));
+                self.update_task_overlay(|overlay| {
+                    overlay.set_loading(false, Some(format!("Ошибка захвата: {}", e)));
+                });
                 return;
             }
             Err(e) => {
                 warn!("Capture thread failed: {:?}", e);
-                self.overlay
-                    .set_loading(false, Some("Ошибка потока захвата".to_string()));
+                self.update_task_overlay(|overlay| {
+                    overlay.set_loading(false, Some("Ошибка потока захвата".to_string()));
+                });
                 return;
             }
         };
@@ -601,26 +648,31 @@ impl AppState {
             Ok(res) => res,
             Err(e) => {
                 warn!("OCR error during cursor translation: {}", e);
-                self.overlay
-                    .set_loading(false, Some(format!("Ошибка OCR: {}", e)));
+                self.update_task_overlay(|overlay| {
+                    overlay.set_loading(false, Some(format!("Ошибка OCR: {}", e)));
+                });
                 return;
             }
         };
 
         if !crate::overlay::is_shift_held() {
             info!("Shift was released before OCR finished, aborting cursor translation.");
-            self.overlay.set_loading(false, Some("Готов".to_string()));
+            self.update_task_overlay(|overlay| {
+                overlay.set_loading(false, Some("Готов".to_string()));
+            });
             return;
         }
 
         let initial = find_text_under_cursor(&blocks, pt.x, pt.y);
         let Some(target) = self.verify_cursor_target(&frame, &cfg, initial, pt).await else {
-            self.overlay.clear_cursor_card();
-            self.overlay.set_loading(false, Some("Не удалось уверенно распознать слово под курсором".to_string()));
+            self.update_task_overlay(|overlay| {
+                overlay.clear_cursor_card();
+                overlay.set_loading(false, Some("Не удалось уверенно распознать слово под курсором".to_string()));
+            });
             return;
         };
         if !cursor_is_still_on_target(&target) {
-            self.overlay.clear_cursor_card();
+            self.update_task_overlay(OverlayHandle::clear_cursor_card);
             return;
         }
         let Some(word) = target.word_text.as_ref() else { return; };
@@ -633,6 +685,16 @@ impl AppState {
             } else { None }
         };
         let (details, sentence_translation) = tokio::join!(details_fut, sentence_fut);
+        let details = match details {
+            Ok(details) => details,
+            Err(error) => {
+                self.update_task_overlay(|overlay| {
+                    overlay.dismiss_cursor_card(false);
+                    overlay.set_loading(false, Some(error));
+                });
+                return;
+            }
+        };
         let mut card_text = format!("Слово: {} → {}", word, details.primary);
         if !details.synonyms.is_empty() {
             card_text.push_str(&format!(" ({})", details.synonyms.join(", ")));
@@ -665,20 +727,25 @@ impl AppState {
 
         if !cursor_is_still_on_target(&target) {
             info!("Cursor left the verified word or Shift was released, skipping card display.");
-            self.overlay.set_loading(false, Some("Готов".to_string()));
+            self.update_task_overlay(|overlay| {
+                overlay.set_loading(false, Some("Готов".to_string()));
+            });
             return;
         }
         if !cursor_image_is_current(&frame, &target).await || !cursor_is_still_on_target(&target) {
-            self.overlay.clear_cursor_card();
-            self.overlay.set_loading(false, Some("Текст под курсором изменился. Повторите Shift.".to_string()));
+            self.update_task_overlay(|overlay| {
+                overlay.clear_cursor_card();
+                overlay.set_loading(false, Some("Текст под курсором изменился. Повторите Shift.".to_string()));
+            });
             return;
         }
 
         let elapsed = start_time.elapsed().as_millis();
         let status = format!("Перевод под курсором за {} мс", elapsed);
         info!("{}", status);
-        self.overlay
-            .update_cursor_card(Some(translation_block), Some(status));
+        self.update_task_overlay(|overlay| {
+            overlay.update_cursor_card(Some(translation_block), Some(status));
+        });
     }
 
     async fn verify_cursor_target(
@@ -744,7 +811,7 @@ impl AppState {
 
     fn dispatch_translation_task(&self, prefetched_frame: Option<CapturedFrame>) {
         let state = self.clone();
-        spawn_cancellable_task(&self.current_task, async move {
+        spawn_cancellable_task(&self.current_task, TranslationTaskKind::Scene, async move {
             state.perform_translation(prefetched_frame).await;
         });
     }
@@ -762,11 +829,13 @@ impl AppState {
 
         let start_time = Instant::now();
         let roi = *self.active_roi.lock().unwrap_or_else(|e| e.into_inner());
-        let cfg = self
-            .config
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
+        let cfg = match self.translation_config() {
+            Ok(cfg) => cfg,
+            Err(error) => {
+                self.update_task_overlay(|overlay| overlay.update_blocks(Vec::new(), Some(error)));
+                return;
+            }
+        };
 
         let automatic = prefetched_frame.is_some();
         let frame = match prefetched_frame {
@@ -1258,7 +1327,7 @@ mod tests {
                     resume_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
                 }));
             });
-            spawn_cancellable_task(&dispatcher_slot, async move {
+            spawn_cancellable_task(&dispatcher_slot, TranslationTaskKind::Scene, async move {
                 if finish_rx.await.is_ok() {
                     dispatcher_commit.store(true, Ordering::SeqCst);
                 }
@@ -1271,9 +1340,9 @@ mod tests {
         resume_tx.send(()).unwrap();
         dispatcher.join().unwrap();
         let task = slot.lock().unwrap().take().unwrap();
-        task.abort();
+        task.handle.abort();
         let _ = finish_tx.send(());
-        assert!(task.await.unwrap_err().is_cancelled());
+        assert!(task.handle.await.unwrap_err().is_cancelled());
         assert!(!committed.load(Ordering::SeqCst));
         assert!(slot_locked, "dispatch exposed an empty task slot to cancellation");
     }
@@ -1849,6 +1918,125 @@ mod tests {
         assert_eq!(state.status_msg.as_deref(), Some("Готов"));
     }
 
+    fn task_test_state(config: AppConfig) -> AppState {
+        use crate::overlay::OverlaySharedState;
+        use windows::Win32::Foundation::HWND;
+
+        let config = Arc::new(Mutex::new(AppConfig {
+            python_path: "missing-test-python.exe".into(),
+            ..config
+        }));
+        AppState {
+            config: config.clone(),
+            overlay: OverlayHandle {
+                hwnd: HWND(std::ptr::null_mut()),
+                shared_state: Arc::new(Mutex::new(OverlaySharedState::default())),
+            },
+            ocr: None,
+            helper_ocr: OcrHelperClient::new(config),
+            translator: Arc::new(TranslatorService::new()),
+            active_roi: Arc::new(Mutex::new(None)),
+            auto_mode: Arc::new(AtomicBool::new(false)),
+            is_processing: Arc::new(AtomicBool::new(false)),
+            last_signature: Arc::new(Mutex::new(None)),
+            last_scene_content: Arc::new(Mutex::new(Vec::new())),
+            current_task: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    #[tokio::test]
+    async fn shift_release_preserves_the_replacement_scene_task_and_its_hud() {
+        let state = task_test_state(AppConfig::default());
+        state.overlay.update_cursor_card(Some(TranslationBlock {
+            original_text: "Word".into(),
+            translated_text: "Слово".into(),
+            rect: ScreenRect::new(10, 10, 80, 40),
+        }), None);
+        spawn_cancellable_task(
+            &state.current_task, TranslationTaskKind::Cursor, std::future::pending(),
+        );
+        let (finish_tx, finish_rx) = tokio::sync::oneshot::channel();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let scene = state.clone();
+        spawn_cancellable_task(&state.current_task, TranslationTaskKind::Scene, async move {
+            scene.overlay.set_loading(true, Some("Перевод сцены".into()));
+            started_tx.send(()).unwrap();
+            finish_rx.await.unwrap();
+        });
+        started_rx.await.unwrap();
+
+        state.release_shift();
+
+        {
+            let hud = state.overlay.shared_state.lock().unwrap();
+            assert!(hud.cursor_card.is_none());
+            assert!(hud.is_loading);
+            assert_eq!(hud.status_msg.as_deref(), Some("Перевод сцены"));
+        }
+        let task = state.current_task.lock().unwrap().take().unwrap();
+        finish_tx.send(()).unwrap();
+        task.handle.await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_cancelled_cursor_poll_cannot_overwrite_the_hud() {
+        let state = task_test_state(AppConfig::default());
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (published_tx, published_rx) = tokio::sync::oneshot::channel();
+        let (resume_tx, resume_rx) = std::sync::mpsc::channel();
+        let cursor = state.clone();
+        spawn_cancellable_task(&state.current_task, TranslationTaskKind::Cursor, async move {
+            cursor.update_task_overlay(|hud| hud.set_loading(true, Some("Словарь".into())));
+            started_tx.send(()).unwrap();
+            // Stay in the active poll until ShiftReleased has requested abort.
+            resume_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+            cursor.update_task_overlay(|hud| hud.set_loading(true, Some("Устаревший статус".into())));
+            published_tx.send(()).unwrap();
+            std::future::pending().await
+        });
+        started_rx.await.unwrap();
+        assert!(state.overlay.shared_state.lock().unwrap().is_loading);
+
+        state.release_shift();
+        resume_tx.send(()).unwrap();
+        published_rx.await.unwrap();
+
+        let task = state.current_task.lock().unwrap().take().unwrap();
+        assert!(task.kind == TranslationTaskKind::CancelledCursor);
+        assert!(task.handle.await.unwrap_err().is_cancelled());
+        let hud = state.overlay.shared_state.lock().unwrap();
+        assert!(!hud.is_loading);
+        assert_eq!(hud.status_msg.as_deref(), Some("Готов"));
+    }
+
+    #[tokio::test]
+    async fn missing_key_is_visible_for_scene_and_cursor_dispatch() {
+        let state = task_test_state(AppConfig {
+            provider: crate::types::TranslationProvider::DeepL,
+            ..AppConfig::default()
+        });
+        for cursor in [false, true] {
+            if cursor {
+                state.dispatch_cursor_translation_task(POINT::default());
+            } else {
+                state.dispatch_translation_task(None);
+            }
+            tokio::time::timeout(std::time::Duration::from_secs(3), async {
+                loop {
+                    if state.current_task.lock().unwrap().as_ref().unwrap().handle.is_finished() {
+                        break;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            }).await.unwrap();
+            state.release_shift();
+            let hud = state.overlay.shared_state.lock().unwrap();
+            assert!(!hud.is_loading);
+            assert!(hud.status_msg.as_ref().is_some_and(|status| status.contains("deepl_api_key")));
+            assert!(!state.translator.automatic_retry_ready());
+        }
+    }
+
     #[test]
     fn test_processing_guard_raii_safety() {
         let flag = Arc::new(AtomicBool::new(false));
@@ -1875,7 +2063,7 @@ mod tests {
     #[tokio::test]
     async fn test_high_02_cancellable_task_waits_for_old_task_to_release_guard() {
         let flag = Arc::new(AtomicBool::new(false));
-        let task_slot: Arc<Mutex<Option<JoinHandle<()>>>> = Arc::new(Mutex::new(None));
+        let task_slot = Arc::new(Mutex::new(None));
 
         let flag_clone = flag.clone();
         let old_task_started = Arc::new(tokio::sync::Notify::new());
@@ -1900,7 +2088,10 @@ mod tests {
             drop(slow_guard);
         });
 
-        *task_slot.lock().unwrap() = Some(old_handle);
+        *task_slot.lock().unwrap() = Some(TranslationTask {
+            kind: TranslationTaskKind::Scene,
+            handle: old_handle,
+        });
 
         // Wait until old task has actually acquired the guard and is sleeping
         old_task_started.notified().await;
@@ -1915,7 +2106,7 @@ mod tests {
         let flag_for_new = flag.clone();
 
         // New dispatch logic (spawn_cancellable_task awaits prev.abort()):
-        spawn_cancellable_task(&task_slot, async move {
+        spawn_cancellable_task(&task_slot, TranslationTaskKind::Scene, async move {
             if let Some(_guard) = ProcessingGuard::acquire_or_wait(
                 &flag_for_new,
                 std::time::Duration::from_millis(500),
@@ -1928,7 +2119,7 @@ mod tests {
 
         // Await the new task
         let new_handle = task_slot.lock().unwrap().take().unwrap();
-        new_handle.await.unwrap();
+        new_handle.handle.await.unwrap();
 
         assert!(
             new_task_ran.load(Ordering::SeqCst),
@@ -1943,14 +2134,14 @@ mod tests {
     #[tokio::test]
     async fn test_high_02_rapid_dispatches_do_not_accumulate_or_deadlock() {
         let flag = Arc::new(AtomicBool::new(false));
-        let task_slot: Arc<Mutex<Option<JoinHandle<()>>>> = Arc::new(Mutex::new(None));
+        let task_slot = Arc::new(Mutex::new(None));
         let completed_counter = Arc::new(std::sync::atomic::AtomicUsize::new(0));
 
         // Rapidly dispatch 20 tasks
         for _ in 0..20 {
             let flag_clone = flag.clone();
             let counter_clone = completed_counter.clone();
-            spawn_cancellable_task(&task_slot, async move {
+            spawn_cancellable_task(&task_slot, TranslationTaskKind::Scene, async move {
                 if let Some(_guard) = ProcessingGuard::acquire_or_wait(
                     &flag_clone,
                     std::time::Duration::from_millis(500),
@@ -1965,7 +2156,7 @@ mod tests {
 
         // Await the final task
         let final_handle = task_slot.lock().unwrap().take().unwrap();
-        final_handle.await.unwrap();
+        final_handle.handle.await.unwrap();
 
         // Exactly one (or very few if early ones ran briefly) executed, not all 20
         let count = completed_counter.load(Ordering::SeqCst);
@@ -1982,13 +2173,13 @@ mod tests {
 
     #[tokio::test]
     async fn test_spawn_cancellable_task_fast_finish_and_reentrancy() {
-        let task_slot: Arc<Mutex<Option<JoinHandle<()>>>> = Arc::new(Mutex::new(None));
+        let task_slot = Arc::new(Mutex::new(None));
         let executed = Arc::new(AtomicBool::new(false));
         let executed_clone = executed.clone();
         let slot_clone = task_slot.clone();
 
         // Task that immediately accesses task_slot to ensure no deadlock during execution
-        spawn_cancellable_task(&task_slot, async move {
+        spawn_cancellable_task(&task_slot, TranslationTaskKind::Scene, async move {
             let is_some = slot_clone.lock().unwrap().is_some();
             let _ = is_some;
             executed_clone.store(true, Ordering::SeqCst);
@@ -1996,7 +2187,7 @@ mod tests {
 
         let handle = task_slot.lock().unwrap().take();
         assert!(handle.is_some(), "Handle must be stored in slot");
-        handle.unwrap().await.unwrap();
+        handle.unwrap().handle.await.unwrap();
         assert!(executed.load(Ordering::SeqCst));
     }
 
@@ -2107,15 +2298,18 @@ mod tests {
     async fn test_cancelling_unpolled_replacement_also_cancels_original() {
         let completed = Arc::new(AtomicBool::new(false));
         let marker = completed.clone();
-        let slot = Arc::new(Mutex::new(Some(tokio::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
-            marker.store(true, Ordering::SeqCst);
-        }))));
+        let slot = Arc::new(Mutex::new(Some(TranslationTask {
+            kind: TranslationTaskKind::Scene,
+            handle: tokio::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+                marker.store(true, Ordering::SeqCst);
+            }),
+        })));
         tokio::task::yield_now().await;
-        spawn_cancellable_task(&slot, async {});
+        spawn_cancellable_task(&slot, TranslationTaskKind::Scene, async {});
         let replacement = slot.lock().unwrap().take().unwrap();
-        replacement.abort();
-        let _ = replacement.await;
+        replacement.handle.abort();
+        let _ = replacement.handle.await;
         tokio::time::sleep(std::time::Duration::from_millis(60)).await;
         assert!(!completed.load(Ordering::SeqCst));
     }
