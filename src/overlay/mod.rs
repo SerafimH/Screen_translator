@@ -288,6 +288,20 @@ impl OverlayHandle {
         }
     }
 
+    pub(crate) fn dismiss_cursor_card(&self, cursor_was_current: bool) {
+        {
+            let mut s = self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
+            let had_card = s.cursor_card.take().is_some();
+            if cursor_was_current && (had_card || s.is_loading) {
+                s.status_msg = Some("Готов".to_string());
+                s.is_loading = false;
+            }
+        }
+        unsafe {
+            let _ = PostMessageW(Some(self.hwnd), WM_APP_UPDATE_STATE, WPARAM(0), LPARAM(0));
+        }
+    }
+
     pub fn set_loading(&self, loading: bool, status: Option<String>) {
         {
             let mut s = self.shared_state.lock().unwrap_or_else(|e| e.into_inner());
