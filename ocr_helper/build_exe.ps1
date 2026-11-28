@@ -29,10 +29,13 @@ if (Test-Path $VenvPython) {
 }
 
 # 2. Check PyInstaller availability
-& $PythonExe -c "import PyInstaller" 2>$null
+$PyInstallerAvailable = & $PythonExe -c "from importlib.util import find_spec; print(find_spec('PyInstaller') is not None)"
 if ($LASTEXITCODE -ne 0) {
+    throw "Failed to check PyInstaller availability (exit code $LASTEXITCODE)."
+}
+if ($PyInstallerAvailable -eq "False") {
     Write-Host "PyInstaller not found in environment. Installing PyInstaller..." -ForegroundColor Yellow
-    & $PythonExe -m pip install pyinstaller
+    & $PythonExe -m pip install 'pyinstaller==6.22.3'
     if ($LASTEXITCODE -ne 0) {
         Write-Error "Failed to install PyInstaller."
         exit $LASTEXITCODE

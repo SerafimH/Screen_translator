@@ -149,7 +149,7 @@ OCR helper (см. установку ниже). Новые модели и об�
 
 - **ОС:** Windows 10 (версия 1803+) или Windows 11 (x86_64).
 - **Rust:** Stable Rust toolchain (`msvc`).
-- **Python:** Python 3.10–3.13 (опционально, требуется только при использовании движка `RapidOCR`).
+- **Python (опционально):** Python 3.10–3.13 (x86_64) нужен для запуска RapidOCR из исходников, сборки помощника и полного прогона тестов.
 
 ---
 
@@ -159,29 +159,36 @@ OCR helper (см. установку ниже). Новые модели и об�
 
 ```powershell
 # Клонирование репозитория
-git clone https://github.com/your-repo/Screen_translator.git
+git clone https://github.com/SerafimH/Screen_translator.git
 cd Screen_translator
 
 # Сборка оптимизированного исполняемого файла
-cargo build --release
+cargo build --locked --release
 
 # Запуск приложения
-cargo run --release
+cargo run --locked --release
 ```
 
 ### 2. Настройка OCR-помощника RapidOCR (опционально)
 
-Если вы хотите использовать модели PP-OCR / RapidOCR для распознавания сложного текста на шумном фоне:
+Чтобы подготовить RapidOCR, выполните команды из корня репозитория.
 
 ```powershell
-cd ocr_helper
 # Создание виртуального окружения и установка зависимостей:
-.\setup.ps1
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\ocr_helper\setup.ps1
 
 # Загрузка предобученных моделей распознавания:
-.\.venv\Scripts\python.exe download_models.py
-cd ..
+.\ocr_helper\.venv\Scripts\python.exe .\ocr_helper\download_models.py
 ```
+
+Чтобы собрать автономный помощник с моделями, после настройки выполните из корня репозитория:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\ocr_helper\build_exe.ps1
+```
+
+Скрипт при необходимости установит PyInstaller в подготовленное окружение и создаст
+`dist\ocr_helper.exe`. Для переносимой сборки поместите его рядом с `screen_translator.exe`.
 
 ---
 
@@ -233,11 +240,14 @@ Google получает предыдущие и соседние реплики 
 
 ## Тестирование
 
-Запуск модульных и интеграционных тестов:
+Для полного прогона сначала выполните [настройку OCR-помощника](#2-настройка-ocr-помощника-rapidocr-опционально),
+включая загрузку моделей. Запускайте тесты из корня репозитория в активном сеансе Windows
+с установленным английским компонентом OCR. Последовательный запуск уменьшает
+конкуренцию за ресурсы между тестами распознавания.
 
 ```powershell
 # Тестирование Rust-компонентов
-cargo test
+cargo test --locked -- --test-threads=1
 
 # Тестирование протокола Python OCR Helper
 .\ocr_helper\.venv\Scripts\python.exe -m unittest ocr_helper/test_server.py
