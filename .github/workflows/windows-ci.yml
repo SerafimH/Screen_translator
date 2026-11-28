@@ -3,6 +3,7 @@ name: Windows CI
 on:
   push:
     branches: [main]
+    tags: ['[0-9]+.[0-9]+.[0-9]+']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -29,6 +30,23 @@ jobs:
       - name: Install stable Rust
         run: rustup toolchain install stable --profile minimal --no-self-update
 
+      - name: Verify release tag and Cargo version
+        if: github.ref_type == 'tag'
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $commit = git rev-parse HEAD
+          $tagCommit = git rev-parse "refs/tags/$env:GITHUB_REF_NAME^{commit}"
+          if ($commit -cne $tagCommit) {
+            throw "Tag $env:GITHUB_REF_NAME points to $tagCommit, but the checkout is $commit."
+          }
+          $metadata = cargo +stable metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+          $package = $metadata.packages | Where-Object name -eq 'screen_translator'
+          if ($env:GITHUB_REF_NAME -cne $package.version) {
+            throw "Tag $env:GITHUB_REF_NAME does not match Cargo version $($package.version)."
+          }
+          "RELEASE_COMMIT=$commit" >> $env:GITHUB_ENV
+          "RELEASE_TARGET_DIR=$($metadata.target_directory)" >> $env:GITHUB_ENV
+
       - name: Set up OCR helper
         run: .\ocr_helper\setup.ps1
 
@@ -39,4 +57,48 @@ jobs:
         run: .\ocr_helper\.venv\Scripts\python.exe ocr_helper/download_models.py
 
       - name: Run Rust tests
-        run: cargo +stable test --locked
+        # WinRT's timed OCR passes share the runner with other OCR tests.
+        run: cargo +stable test --locked -- --test-threads=1
+
+      - name: Build Windows executables
+        if: github.ref_type == 'tag'
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo +stable build --locked --release
+          .\ocr_helper\.venv\Scripts\python.exe -m pip install 'pyinstaller==6.22.3'
+          .\ocr_helper\build_exe.ps1
+
+      - name: Test packaged OCR helper
+        if: github.ref_type == 'tag'
+        shell: python
+        run: |
+          from pathlib import Path
+          import subprocess
+
+          helper = Path("dist/ocr_helper.exe").resolve()
+          result = subprocess.run(
+              [str(helper)], cwd=helper.parent, input=b"", capture_output=True, timeout=60
+          )
+          if result.returncode or result.stdout.splitlines() != [b'{"event": "ready"}']:
+              raise SystemExit(result.stderr.decode("utf-8", errors="replace"))
+
+      - name: Create release ZIP
+        if: github.ref_type == 'tag'
+        id: archive
+        run: |
+          $buildInfo = Join-Path $env:RUNNER_TEMP 'BUILD.txt'
+          @("Version: $env:GITHUB_REF_NAME", "Commit: $env:RELEASE_COMMIT") |
+            Set-Content -LiteralPath $buildInfo -Encoding UTF8
+          $app = Join-Path $env:RELEASE_TARGET_DIR 'release/screen_translator.exe'
+          $zip = "dist/screen_translator-v$env:GITHUB_REF_NAME-windows-x64.zip"
+          Compress-Archive -LiteralPath $app, 'dist/ocr_helper.exe', 'config.toml', 'LICENSE', 'README.md', $buildInfo -DestinationPath $zip
+          Get-FileHash -LiteralPath $zip -Algorithm SHA256
+          "zip=$zip" >> $env:GITHUB_OUTPUT
+
+      - name: Upload release ZIP
+        if: github.ref_type == 'tag'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ steps.archive.outputs.zip }}
+          if-no-files-found: error
+          archive: false
