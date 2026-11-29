@@ -1193,11 +1193,7 @@ pub fn is_ocr_garbage(text: &str) -> bool {
     }
 
     let words: Vec<&str> = trimmed.split_whitespace().collect();
-    if !words.is_empty() && words.iter().all(|w| is_spike_word(w)) {
-        return true;
-    }
-
-    false
+    !words.is_empty() && words.iter().all(|w| is_spike_word(w))
 }
 
 /// Checks if a dark border / panel separator exists in the pixel band between two rectangles.
