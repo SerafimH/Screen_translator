@@ -6,6 +6,10 @@ pub mod overlay;
 pub mod translator;
 pub mod types;
 
+#[cfg(test)]
+#[path = "../audit/probes.rs"]
+mod audit_probes;
+
 use app::App;
 use types::AppConfig;
 

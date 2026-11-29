@@ -888,10 +888,13 @@ pub(crate) fn application_dirs() -> Result<(PathBuf, PathBuf), String> {
     let source_dir = source_dir
         .canonicalize()
         .unwrap_or_else(|_| source_dir.to_owned());
-    Ok((
-        exe_dir.to_owned(),
-        application_dir_for(exe_dir, &source_dir).to_owned(),
-    ))
+    // Cargo may launch the test executable from its internal build directory.
+    let data_dir = if cfg!(test) {
+        source_dir.as_path()
+    } else {
+        application_dir_for(exe_dir, &source_dir)
+    };
+    Ok((exe_dir.to_owned(), data_dir.to_owned()))
 }
 
 fn application_dir_for<'a>(exe_dir: &'a Path, source_dir: &'a Path) -> &'a Path {
