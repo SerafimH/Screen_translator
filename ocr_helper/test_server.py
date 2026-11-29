@@ -1,6 +1,6 @@
 """
 Tests for OCR Helper protocol server using mock engines (no models needed).
-Can be run via pytest (`python -m pytest ocr_helper`) or unittest.
+Run with `python -m unittest ocr_helper.test_server`.
 """
 
 import io
@@ -630,6 +630,35 @@ class TestOcrHelperProtocol(unittest.TestCase):
                     self.assertTrue(saved_data[0]["kept"])
         finally:
             shutil.rmtree(test_dir, ignore_errors=True)
+
+    def test_debug_retention_removes_only_old_helper_dumps(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory) / "ocr_debug"
+            root.mkdir()
+            manual = root / "manual-comparison"
+            incomplete = root / "frame_20260101_000000_0"
+            manual.mkdir()
+            incomplete.mkdir()
+            (manual / "result.json").write_text("[]", encoding="utf-8")
+            for index in range(20):
+                dump = root / f"frame_20260102_0000{index:02d}_{index}"
+                dump.mkdir()
+                (dump / "result.json").write_text("[]", encoding="utf-8")
+            with (
+                patch("ocr_helper.server.__file__", str(Path(directory) / "server.py")),
+                patch("ocr_helper.server.time.strftime", return_value="20260102_000020"),
+                patch("ocr_helper.server.os.path.getctime",
+                      side_effect=lambda path: int(Path(path).name.rsplit("_", 1)[1])),
+            ):
+                save_ocr_debug_dump(None, [], req_id=20)
+            self.assertEqual(len(list(root.iterdir())), 22)
+            self.assertFalse((root / "frame_20260102_000000_0").exists())
+            self.assertTrue(manual.is_dir())
+            self.assertTrue(incomplete.is_dir())
+            self.assertTrue((root / "frame_20260102_000020_20" / "result.json").is_file())
 
     def test_merge_ocr_lines(self):
         box_a = [[0, 0], [100, 0], [100, 20], [0, 20]]

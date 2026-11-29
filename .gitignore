@@ -30,6 +30,7 @@ debug_ocr/
 # Python / OCR Helper
 ocr_helper/.venv/
 ocr_helper/models/
+ocr_helper/ocr_debug/
 __pycache__/
 *.pyc
 .pytest_cache/

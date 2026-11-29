@@ -17,26 +17,45 @@ use crate::types::{OcrBlock, RecognizedLine, RecognizedWord, ScreenRect, luma_fr
 /// Merge regional candidates without dropping text found only by one pass.
 pub fn merge_recognized_lines(lines: &mut Vec<RecognizedLine>, candidates: Vec<RecognizedLine>) {
     for candidate in candidates {
-        if is_ocr_garbage(&candidate.text) { continue; }
+        if is_ocr_garbage(&candidate.text) {
+            continue;
+        }
         // A rotated helper box is often taller than WinRT's tight word union.
         // Suppress every enclosed native reading of that same baseline, rather
         // than keeping multiple corrupt duplicates beside one confident line.
-        if lines.iter().any(|line| strong_line_covers_unscored(line, &candidate)) {
+        if lines
+            .iter()
+            .any(|line| strong_line_covers_unscored(line, &candidate))
+        {
             continue;
         }
-        let replacement_index = lines.iter().position(|line| strong_line_covers_unscored(&candidate, line));
+        let replacement_index = lines
+            .iter()
+            .position(|line| strong_line_covers_unscored(&candidate, line));
         lines.retain(|line| !strong_line_covers_unscored(&candidate, line));
-        let candidate_text = candidate.text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+        let candidate_text = candidate
+            .text
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase();
         let duplicate = lines.iter_mut().find(|line| {
             let a = line.rect;
             let b = candidate.rect;
             let overlap = ((a.x as i64 + a.width as i64).min(b.x as i64 + b.width as i64)
-                - a.x.max(b.x) as i64).max(0)
+                - a.x.max(b.x) as i64)
+                .max(0)
                 * ((a.y as i64 + a.height as i64).min(b.y as i64 + b.height as i64)
-                    - a.y.max(b.y) as i64).max(0);
+                    - a.y.max(b.y) as i64)
+                    .max(0);
             let area_a = (a.width as i64 * a.height as i64).max(1);
             let area_b = (b.width as i64 * b.height as i64).max(1);
-            let existing_text = line.text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+            let existing_text = line
+                .text
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_lowercase();
             // A clipped tile edge is a duplicate only when its text is contained in
             // the other result. Otherwise keep both partial lines: either may have
             // words that the other tile did not capture.
@@ -46,30 +65,63 @@ pub fn merge_recognized_lines(lines: &mut Vec<RecognizedLine>, candidates: Vec<R
                 && (contained_text || overlap as f64 / area_a.max(area_b) as f64 >= 0.85)
         });
         if let Some(existing) = duplicate {
-            let existing_text = existing.text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
-            let candidate_is_fuller = word_tokens(&candidate_text).len() > word_tokens(&existing_text).len()
+            let existing_text = existing
+                .text
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_lowercase();
+            let candidate_is_fuller = word_tokens(&candidate_text).len()
+                > word_tokens(&existing_text).len()
                 && contains_word_sequence(&candidate_text, &existing_text)
                 && covers_additional_region(candidate.rect, existing.rect);
-            let existing_is_fuller = word_tokens(&existing_text).len() > word_tokens(&candidate_text).len()
+            let existing_is_fuller = word_tokens(&existing_text).len()
+                > word_tokens(&candidate_text).len()
                 && contains_word_sequence(&existing_text, &candidate_text)
                 && covers_additional_region(existing.rect, candidate.rect);
             // Completeness wins over the confidence of a clipped fragment. For
             // competing full readings WinRT still defaults to confidence 0.85.
-            if candidate_is_fuller || (!existing_is_fuller
-                && candidate.confidence.unwrap_or(0.85) > existing.confidence.unwrap_or(0.85)) {
+            if candidate_is_fuller
+                || (!existing_is_fuller
+                    && candidate.confidence.unwrap_or(0.85) > existing.confidence.unwrap_or(0.85))
+            {
                 *existing = candidate;
             }
         } else if let Some(index) = replacement_index {
             lines.insert(index.min(lines.len()), candidate);
-        } else { lines.push(candidate); }
+        } else {
+            lines.push(candidate);
+        }
     }
 }
 
 fn word_tokens(text: &str) -> Vec<&str> {
-    text.split_whitespace().map(|word| word.trim_matches(|ch: char|
-        matches!(ch, '.' | ',' | '!' | '?' | ':' | ';' | '"' | '“' | '”' | '«' | '»'
-                      | '(' | ')' | '[' | ']' | '{' | '}')))
-        .filter(|word| !word.is_empty()).collect()
+    text.split_whitespace()
+        .map(|word| {
+            word.trim_matches(|ch: char| {
+                matches!(
+                    ch,
+                    '.' | ','
+                        | '!'
+                        | '?'
+                        | ':'
+                        | ';'
+                        | '"'
+                        | '“'
+                        | '”'
+                        | '«'
+                        | '»'
+                        | '('
+                        | ')'
+                        | '['
+                        | ']'
+                        | '{'
+                        | '}'
+                )
+            })
+        })
+        .filter(|word| !word.is_empty())
+        .collect()
 }
 
 fn contains_word_sequence(full: &str, fragment: &str) -> bool {
@@ -79,12 +131,14 @@ fn contains_word_sequence(full: &str, fragment: &str) -> bool {
 }
 
 fn covers_additional_region(full: ScreenRect, fragment: ScreenRect) -> bool {
-    !full.is_empty() && !fragment.is_empty()
+    !full.is_empty()
+        && !fragment.is_empty()
         && fragment.x as i64 >= full.x as i64 - 2
         && fragment.y as i64 >= full.y as i64 - 2
         && fragment.x as i64 + fragment.width as i64 <= full.x as i64 + full.width as i64 + 2
         && fragment.y as i64 + fragment.height as i64 <= full.y as i64 + full.height as i64 + 2
-        && full.width as f64 * full.height as f64 > fragment.width as f64 * fragment.height as f64 * 1.03
+        && full.width as f64 * full.height as f64
+            > fragment.width as f64 * fragment.height as f64 * 1.03
 }
 
 fn strong_line_covers_unscored(strong: &RecognizedLine, unscored: &RecognizedLine) -> bool {
@@ -93,11 +147,15 @@ fn strong_line_covers_unscored(strong: &RecognizedLine, unscored: &RecognizedLin
     }
     let a = strong.rect;
     let b = unscored.rect;
-    if a.is_empty() || b.is_empty() { return false; }
-    let same_baseline = (2 * a.y as i64 + a.height as i64
-        - 2 * b.y as i64 - b.height as i64).abs() <= a.height.max(b.height) as i64 / 2;
-    same_baseline && a.height as f32 <= b.height as f32 * 1.6
-        && b.x as i64 >= a.x as i64 - 2 && b.y as i64 >= a.y as i64 - 2
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    let same_baseline = (2 * a.y as i64 + a.height as i64 - 2 * b.y as i64 - b.height as i64).abs()
+        <= a.height.max(b.height) as i64 / 2;
+    same_baseline
+        && a.height as f32 <= b.height as f32 * 1.6
+        && b.x as i64 >= a.x as i64 - 2
+        && b.y as i64 >= a.y as i64 - 2
         && b.x as i64 + b.width as i64 <= a.x as i64 + a.width as i64 + 2
         && b.y as i64 + b.height as i64 <= a.y as i64 + a.height as i64 + 2
 }
@@ -108,36 +166,86 @@ fn strong_line_covers_unscored(strong: &RecognizedLine, unscored: &RecognizedLin
 fn merge_native_pass(lines: &mut Vec<RecognizedLine>, candidates: Vec<RecognizedLine>) {
     fn quality(line: &RecognizedLine) -> i64 {
         let letters = line.text.chars().filter(|ch| ch.is_alphanumeric()).count() as i64;
-        let words = line.text.split_whitespace().filter(|word| !is_spike_word(word)).count() as i64;
-        let noise = line.text.chars().filter(|ch| !ch.is_alphanumeric() && !ch.is_whitespace()
-            && !matches!(ch, '.' | ',' | '!' | '?' | ':' | ';' | '\'' | '’' | '"' | '“' | '”' | '-' | '—' | '…' | '(' | ')')).count() as i64;
-        let spikes = line.text.split_whitespace().filter(|word| is_spike_word(word)).count() as i64;
+        let words = line
+            .text
+            .split_whitespace()
+            .filter(|word| !is_spike_word(word))
+            .count() as i64;
+        let noise = line
+            .text
+            .chars()
+            .filter(|ch| {
+                !ch.is_alphanumeric()
+                    && !ch.is_whitespace()
+                    && !matches!(
+                        ch,
+                        '.' | ','
+                            | '!'
+                            | '?'
+                            | ':'
+                            | ';'
+                            | '\''
+                            | '’'
+                            | '"'
+                            | '“'
+                            | '”'
+                            | '-'
+                            | '—'
+                            | '…'
+                            | '('
+                            | ')'
+                    )
+            })
+            .count() as i64;
+        let spikes = line
+            .text
+            .split_whitespace()
+            .filter(|word| is_spike_word(word))
+            .count() as i64;
         letters + words * 3 - noise * 8 - spikes * 8
     }
     for candidate in candidates {
-        if is_ocr_garbage(&candidate.text) { continue; }
-        let matching = lines.iter().enumerate().filter_map(|(index, line)| {
-            let a = line.rect;
-            let b = candidate.rect;
-            if a.is_empty() || b.is_empty() { return None; }
-            let height = a.height.max(b.height) as i64;
-            let vertical = ((a.y as i64 + a.height as i64).min(b.y as i64 + b.height as i64)
-                - a.y.max(b.y) as i64).max(0);
-            let horizontal = ((a.x as i64 + a.width as i64).min(b.x as i64 + b.width as i64)
-                - a.x.max(b.x) as i64).max(0);
-            let same_extent = (a.x as i64 - b.x as i64).abs() <= height / 2
-                && (a.x as i64 + a.width as i64 - b.x as i64 - b.width as i64).abs() <= height / 2;
-            let same_region = horizontal * 10 >= a.width.min(b.width) as i64 * 9
-                && horizontal * 10 >= a.width.max(b.width) as i64 * 6;
-            let contained_reading = (contains_word_sequence(&line.text.to_lowercase(), &candidate.text.to_lowercase())
-                || contains_word_sequence(&candidate.text.to_lowercase(), &line.text.to_lowercase()))
-                && (covers_additional_region(a, b) || covers_additional_region(b, a));
-            let aligned = (same_extent || same_region || contained_reading)
-                && horizontal * 10 >= a.width.min(b.width) as i64 * 7
-                && (2 * a.y as i64 + a.height as i64 - 2 * b.y as i64 - b.height as i64).abs() * 10 <= height * 7
-                && vertical * 10 >= a.height.min(b.height) as i64 * 7;
-            aligned.then_some(index)
-        }).collect::<Vec<_>>();
+        if is_ocr_garbage(&candidate.text) {
+            continue;
+        }
+        let matching = lines
+            .iter()
+            .enumerate()
+            .filter_map(|(index, line)| {
+                let a = line.rect;
+                let b = candidate.rect;
+                if a.is_empty() || b.is_empty() {
+                    return None;
+                }
+                let height = a.height.max(b.height) as i64;
+                let vertical = ((a.y as i64 + a.height as i64).min(b.y as i64 + b.height as i64)
+                    - a.y.max(b.y) as i64)
+                    .max(0);
+                let horizontal = ((a.x as i64 + a.width as i64).min(b.x as i64 + b.width as i64)
+                    - a.x.max(b.x) as i64)
+                    .max(0);
+                let same_extent = (a.x as i64 - b.x as i64).abs() <= height / 2
+                    && (a.x as i64 + a.width as i64 - b.x as i64 - b.width as i64).abs()
+                        <= height / 2;
+                let same_region = horizontal * 10 >= a.width.min(b.width) as i64 * 9
+                    && horizontal * 10 >= a.width.max(b.width) as i64 * 6;
+                let contained_reading = (contains_word_sequence(
+                    &line.text.to_lowercase(),
+                    &candidate.text.to_lowercase(),
+                ) || contains_word_sequence(
+                    &candidate.text.to_lowercase(),
+                    &line.text.to_lowercase(),
+                )) && (covers_additional_region(a, b)
+                    || covers_additional_region(b, a));
+                let aligned = (same_extent || same_region || contained_reading)
+                    && horizontal * 10 >= a.width.min(b.width) as i64 * 7
+                    && (2 * a.y as i64 + a.height as i64 - 2 * b.y as i64 - b.height as i64).abs()
+                        * 10
+                        <= height * 7
+                    && vertical * 10 >= a.height.min(b.height) as i64 * 7;
+                aligned.then_some(index)
+            })
+            .collect::<Vec<_>>();
         if matching.is_empty() {
             merge_recognized_lines(lines, vec![candidate]);
             continue;
@@ -146,33 +254,54 @@ fn merge_native_pass(lines: &mut Vec<RecognizedLine>, candidates: Vec<Recognized
         for &index in &matching {
             let existing = &lines[index];
             let fuller = word_tokens(&existing.text).len() > word_tokens(&winner.text).len()
-                && contains_word_sequence(&existing.text.to_lowercase(), &winner.text.to_lowercase())
+                && contains_word_sequence(
+                    &existing.text.to_lowercase(),
+                    &winner.text.to_lowercase(),
+                )
                 && covers_additional_region(existing.rect, winner.rect);
             let winner_fuller = word_tokens(&winner.text).len() > word_tokens(&existing.text).len()
-                && contains_word_sequence(&winner.text.to_lowercase(), &existing.text.to_lowercase())
+                && contains_word_sequence(
+                    &winner.text.to_lowercase(),
+                    &existing.text.to_lowercase(),
+                )
                 && covers_additional_region(winner.rect, existing.rect);
             if fuller || (!winner_fuller && quality(existing) >= quality(&winner)) {
                 winner = existing.clone();
             }
         }
         let first = matching[0];
-        for &index in matching.iter().rev() { lines.remove(index); }
+        for &index in matching.iter().rev() {
+            lines.remove(index);
+        }
         lines.insert(first, winner);
     }
 }
 
 pub fn ocr_tiles(width: u32, height: u32) -> Vec<ScreenRect> {
     let mut tiles = Vec::new();
-    let side = if width.max(height) > 2000 { 1200 } else { width.max(height).max(1) };
+    let side = if width.max(height) > 2000 {
+        1200
+    } else {
+        width.max(height).max(1)
+    };
     let mut y = 0;
     while y < height {
         let mut x = 0;
         while x < width {
-            tiles.push(ScreenRect::new(x as i32, y as i32, side.min(width - x) as i32, side.min(height - y) as i32));
-            if x + side >= width { break; }
+            tiles.push(ScreenRect::new(
+                x as i32,
+                y as i32,
+                side.min(width - x) as i32,
+                side.min(height - y) as i32,
+            ));
+            if x + side >= width {
+                break;
+            }
             x += side - 160;
         }
-        if y + side >= height { break; }
+        if y + side >= height {
+            break;
+        }
         y += side - 160;
     }
     tiles
@@ -180,23 +309,34 @@ pub fn ocr_tiles(width: u32, height: u32) -> Vec<ScreenRect> {
 
 /// Crop uses frame-local coordinates and retains the desktop offset.
 pub fn crop_frame(frame: &CapturedFrame, rect: ScreenRect) -> Result<CapturedFrame, String> {
-    if rect.is_empty() || rect.x < 0 || rect.y < 0
+    if rect.is_empty()
+        || rect.x < 0
+        || rect.y < 0
         || rect.x as u64 + rect.width as u64 > frame.width as u64
         || rect.y as u64 + rect.height as u64 > frame.height as u64
         || frame.bgra_bytes.len() != frame.width as usize * frame.height as usize * 4
-    { return Err("Invalid OCR crop".to_string()); }
+    {
+        return Err("Invalid OCR crop".to_string());
+    }
     let mut bytes = Vec::with_capacity(rect.width as usize * rect.height as usize * 4);
     for y in rect.y..rect.y + rect.height {
         let start = (y as usize * frame.width as usize + rect.x as usize) * 4;
         bytes.extend_from_slice(&frame.bgra_bytes[start..start + rect.width as usize * 4]);
     }
-    Ok(CapturedFrame { bgra_bytes: bytes, width: rect.width as u32, height: rect.height as u32,
-        offset_x: frame.offset_x + rect.x, offset_y: frame.offset_y + rect.y })
+    Ok(CapturedFrame {
+        bgra_bytes: bytes,
+        width: rect.width as u32,
+        height: rect.height as u32,
+        offset_x: frame.offset_x + rect.x,
+        offset_y: frame.offset_y + rect.y,
+    })
 }
 
 struct CancelOnDrop<F: FnMut()>(F);
 impl<F: FnMut()> Drop for CancelOnDrop<F> {
-    fn drop(&mut self) { (self.0)(); }
+    fn drop(&mut self) {
+        (self.0)();
+    }
 }
 
 fn save_debug_image(path: &str, buf: &[u8], width: u32, height: u32) {
@@ -278,20 +418,20 @@ impl WinrtOcrEngine {
         let target_lower = target_lang.trim().to_lowercase();
         if !target_lower.is_empty()
             && let Ok(langs) = OcrEngine::AvailableRecognizerLanguages()
-                && let Ok(size) = langs.Size()
-            {
-                for i in 0..size {
-                    if let Ok(lang) = langs.GetAt(i)
-                        && let Ok(tag) = lang.LanguageTag()
-                    {
-                        let tag_str = tag.to_string().to_lowercase();
-                        if tag_str == target_lower || tag_str.starts_with(&target_lower) {
-                            matched_lang = Some(lang);
-                            break;
-                        }
+            && let Ok(size) = langs.Size()
+        {
+            for i in 0..size {
+                if let Ok(lang) = langs.GetAt(i)
+                    && let Ok(tag) = lang.LanguageTag()
+                {
+                    let tag_str = tag.to_string().to_lowercase();
+                    if tag_str == target_lower || tag_str.starts_with(&target_lower) {
+                        matched_lang = Some(lang);
+                        break;
                     }
                 }
             }
+        }
 
         let engine = if let Some(lang) = matched_lang {
             OcrEngine::TryCreateFromLanguage(&lang).map_err(|e| {
@@ -371,11 +511,22 @@ impl WinrtOcrEngine {
     }
 
     /// Reads untouched pixels separately, preserving an independent crop candidate.
-    pub async fn recognize_raw(&self, frame: &CapturedFrame) -> Result<Vec<RecognizedLine>, String> {
+    pub async fn recognize_raw(
+        &self,
+        frame: &CapturedFrame,
+    ) -> Result<Vec<RecognizedLine>, String> {
         self.run_ocr_pass(OcrPassParams {
-            bgra_bytes: &frame.bgra_bytes, width: frame.width, height: frame.height,
-            remap: RemapParams { pad: 0, scale: 1.0, offset_x: frame.offset_x, offset_y: frame.offset_y },
-        }).await
+            bgra_bytes: &frame.bgra_bytes,
+            width: frame.width,
+            height: frame.height,
+            remap: RemapParams {
+                pad: 0,
+                scale: 1.0,
+                offset_x: frame.offset_x,
+                offset_y: frame.offset_y,
+            },
+        })
+        .await
     }
 
     /// Recognizes text in the captured frame using an adaptive multi-pass OCR strategy:
@@ -396,9 +547,10 @@ impl WinrtOcrEngine {
 
         // 1. Pass 1: Standard manga preprocessing (bubble cleaning and contrast enhancement)
         let frame_clone = frame.clone();
-        let (prep, fallback_inv) = tokio::task::spawn_blocking(move || prepare_ocr_image(&frame_clone))
-            .await
-            .map_err(|e| format!("Prepare OCR image task join error: {:?}", e))?;
+        let (prep, fallback_inv) =
+            tokio::task::spawn_blocking(move || prepare_ocr_image(&frame_clone))
+                .await
+                .map_err(|e| format!("Prepare OCR image task join error: {:?}", e))?;
         save_debug_image("prep.png", &prep.bgra_bytes, prep.width, prep.height);
 
         let remap = RemapParams {
@@ -425,10 +577,20 @@ impl WinrtOcrEngine {
 
         let mut best_lines = first_lines;
         // Always compare the untouched image: manga cleanup can erase game text.
-        if let Ok(raw_lines) = self.run_ocr_pass(OcrPassParams {
-            bgra_bytes: &frame.bgra_bytes, width: frame.width, height: frame.height,
-            remap: RemapParams { pad: 0, scale: 1.0, offset_x: frame.offset_x, offset_y: frame.offset_y },
-        }).await {
+        if let Ok(raw_lines) = self
+            .run_ocr_pass(OcrPassParams {
+                bgra_bytes: &frame.bgra_bytes,
+                width: frame.width,
+                height: frame.height,
+                remap: RemapParams {
+                    pad: 0,
+                    scale: 1.0,
+                    offset_x: frame.offset_x,
+                    offset_y: frame.offset_y,
+                },
+            })
+            .await
+        {
             merge_native_pass(&mut best_lines, raw_lines);
         }
         let mut best_score = score_recognized_lines(&best_lines);
@@ -461,7 +623,9 @@ impl WinrtOcrEngine {
                         offset_y: frame.offset_y,
                     },
                 };
-                if let Ok(Ok(mask_lines)) = tokio::time::timeout_at(deadline, self.run_ocr_pass(mask_pass)).await {
+                if let Ok(Ok(mask_lines)) =
+                    tokio::time::timeout_at(deadline, self.run_ocr_pass(mask_pass)).await
+                {
                     let score = score_recognized_lines(&mask_lines);
                     info!(
                         "OCR pass 2 (meme_mask): found {} raw lines (score={})",
@@ -485,7 +649,9 @@ impl WinrtOcrEngine {
                     height: prep.height,
                     remap,
                 };
-                if let Ok(Ok(inv_lines)) = tokio::time::timeout_at(deadline, self.run_ocr_pass(inv_pass)).await {
+                if let Ok(Ok(inv_lines)) =
+                    tokio::time::timeout_at(deadline, self.run_ocr_pass(inv_pass)).await
+                {
                     let score = score_recognized_lines(&inv_lines);
                     info!(
                         "OCR pass 3 (inverted_manga): found {} raw lines (score={})",
@@ -520,7 +686,9 @@ impl WinrtOcrEngine {
                             offset_y: frame.offset_y,
                         },
                     };
-                    if let Ok(Ok(up_lines)) = tokio::time::timeout_at(deadline, self.run_ocr_pass(up_pass)).await {
+                    if let Ok(Ok(up_lines)) =
+                        tokio::time::timeout_at(deadline, self.run_ocr_pass(up_pass)).await
+                    {
                         let score = score_recognized_lines(&up_lines);
                         info!(
                             "OCR pass 5 (upscaled): found {} raw lines (score={})",
@@ -530,6 +698,30 @@ impl WinrtOcrEngine {
                         merge_native_pass(&mut best_lines, up_lines);
                     }
                 }
+            }
+        }
+
+        if best_lines.is_empty() && frame.width as u64 * frame.height as u64 <= 1_500_000 {
+            let bytes = frame.bgra_bytes.clone();
+            let (width, height) = (frame.width, frame.height);
+            let normalized = tokio::task::spawn_blocking(move || {
+                preprocessing::normalize_faint_text(&bytes, width, height)
+            })
+            .await
+            .ok()
+            .flatten();
+            if let Some(bgra_bytes) = normalized
+                && let Ok(lines) = self
+                    .recognize_raw(&CapturedFrame {
+                        bgra_bytes,
+                        width,
+                        height,
+                        offset_x: frame.offset_x,
+                        offset_y: frame.offset_y,
+                    })
+                    .await
+            {
+                best_lines = lines;
             }
         }
 
@@ -548,26 +740,39 @@ impl WinrtOcrEngine {
     }
 
     async fn run_ocr_pass(&self, params: OcrPassParams<'_>) -> Result<Vec<RecognizedLine>, String> {
-        if params.width == 0 || params.height == 0 { return Ok(Vec::new()); }
+        if params.width == 0 || params.height == 0 {
+            return Ok(Vec::new());
+        }
         if params.bgra_bytes.len() != params.width as usize * params.height as usize * 4 {
             return Err("Invalid OCR image buffer".to_string());
         }
-        let padded = preprocessing::pad_small_ocr_image(params.bgra_bytes, params.width, params.height);
-        let (input, input_w, input_h, extra_pad) = padded.as_ref()
+        let padded =
+            preprocessing::pad_small_ocr_image(params.bgra_bytes, params.width, params.height);
+        let (input, input_w, input_h, extra_pad) = padded
+            .as_ref()
             .map(|(bytes, width, height, pad)| (bytes.as_slice(), *width, *height, *pad))
             .unwrap_or((params.bgra_bytes, params.width, params.height, 0));
         let (width, height) = preprocessing::ocr_dimensions(
-            input_w, input_h,
+            input_w,
+            input_h,
             OcrEngine::MaxImageDimension().unwrap_or(preprocessing::MAX_OCR_DIMENSION),
         );
         let resized = if (width, height) != (input_w, input_h) {
             let img = ImageBuffer::<Rgba<u8>, _>::from_raw(input_w, input_h, input)
                 .ok_or_else(|| "Invalid OCR image buffer".to_string())?;
-            Some(image::imageops::resize(&img, width, height, image::imageops::FilterType::CatmullRom))
+            Some(image::imageops::resize(
+                &img,
+                width,
+                height,
+                image::imageops::FilterType::CatmullRom,
+            ))
         } else {
             None
         };
-        let bytes = resized.as_ref().map(|img| img.as_raw().as_slice()).unwrap_or(input);
+        let bytes = resized
+            .as_ref()
+            .map(|img| img.as_raw().as_slice())
+            .unwrap_or(input);
         let scale_x = input_w as f32 / width as f32;
         let scale_y = input_h as f32 / height as f32;
         let ocr_op = {
@@ -595,10 +800,14 @@ impl WinrtOcrEngine {
         };
 
         let cancel_op = ocr_op.clone();
-        let _cancel = CancelOnDrop(move || { let _ = cancel_op.Cancel(); });
-        let ocr_result = tokio::time::timeout(std::time::Duration::from_secs(2), async { ocr_op.await })
-            .await.map_err(|_| "WinRT OCR timed out after 2 seconds".to_string())?
-            .map_err(|e| format!("OCR recognition operation failed: {:?}", e))?;
+        let _cancel = CancelOnDrop(move || {
+            let _ = cancel_op.Cancel();
+        });
+        let ocr_result =
+            tokio::time::timeout(std::time::Duration::from_secs(2), async { ocr_op.await })
+                .await
+                .map_err(|_| "WinRT OCR timed out after 2 seconds".to_string())?
+                .map_err(|e| format!("OCR recognition operation failed: {:?}", e))?;
 
         let lines_view = ocr_result
             .Lines()
@@ -640,9 +849,13 @@ impl WinrtOcrEngine {
                     .BoundingRect()
                     .map_err(|e| format!("Failed to get word rect: {:?}", e))?;
 
-                let word_rect = remap_rect(rect.X * scale_x - extra_pad as f32,
+                let word_rect = remap_rect(
+                    rect.X * scale_x - extra_pad as f32,
                     rect.Y * scale_y - extra_pad as f32,
-                    rect.Width * scale_x, rect.Height * scale_y, params.remap);
+                    rect.Width * scale_x,
+                    rect.Height * scale_y,
+                    params.remap,
+                );
 
                 line_rect = line_rect.union(&word_rect);
                 words.push(RecognizedWord {
@@ -658,11 +871,23 @@ impl WinrtOcrEngine {
             // Remove only punctuation strokes; digits (including 1), the
             // pronoun I, and D- stutters are real text and must remain.
             let word_count_before_filter = words.len();
-            words.retain(|word| !is_spike_word(&word.text) || word.text.chars().any(char::is_alphanumeric));
+            words.retain(|word| {
+                !is_spike_word(&word.text) || word.text.chars().any(char::is_alphanumeric)
+            });
             let line_text = if words.len() != word_count_before_filter {
-                line_rect = words.iter().fold(ScreenRect::new(0, 0, 0, 0), |rect, word| rect.union(&word.rect));
-                words.iter().map(|word| word.text.as_str()).collect::<Vec<_>>().join(" ")
-            } else { line_text };
+                line_rect = words
+                    .iter()
+                    .fold(ScreenRect::new(0, 0, 0, 0), |rect, word| {
+                        rect.union(&word.rect)
+                    });
+                words
+                    .iter()
+                    .map(|word| word.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            } else {
+                line_text
+            };
             let trimmed = line_text.trim();
             if !trimmed.is_empty() && !is_ocr_garbage(trimmed) {
                 lines.push(RecognizedLine {
@@ -861,8 +1086,14 @@ pub fn prepare_ocr_image(frame: &CapturedFrame) -> (PreprocessedImage, Option<Ve
 }
 
 fn is_english_first_person_word(text: &str) -> bool {
-    let Some(word) = crate::types::cursor_word_spelling(text) else { return false; };
-    word == "I" || matches!(word.to_ascii_lowercase().as_str(), "i'll" | "i'm" | "i'd" | "i've")
+    let Some(word) = crate::types::cursor_word_spelling(text) else {
+        return false;
+    };
+    word == "I"
+        || matches!(
+            word.to_ascii_lowercase().as_str(),
+            "i'll" | "i'm" | "i'd" | "i've"
+        )
 }
 
 /// Checks if a single token consists exclusively of spike/line OCR noise (| / \ 1 I l _ ~).
@@ -873,7 +1104,9 @@ pub fn is_spike_word(word: &str) -> bool {
     }
     // A vertical stroke may also be the English pronoun. Preserve validated
     // first-person words, without admitting arbitrary runs such as IIII/llll.
-    if is_english_first_person_word(trimmed) { return false; }
+    if is_english_first_person_word(trimmed) {
+        return false;
+    }
     let spike_chars = [
         '|', '/', '\\', '1', 'I', 'l', '_', '~', '!', '-', '`', '\'', ';', ':',
     ];
@@ -901,7 +1134,9 @@ pub fn is_ocr_garbage(text: &str) -> bool {
     if trimmed.is_empty() {
         return true;
     }
-    if is_english_first_person_word(trimmed) { return false; }
+    if is_english_first_person_word(trimmed) {
+        return false;
+    }
 
     let alpha_count = trimmed.chars().filter(|c| c.is_alphabetic()).count();
     let digit_count = trimmed.chars().filter(|c| c.is_numeric()).count();
@@ -943,7 +1178,12 @@ pub fn is_ocr_garbage(text: &str) -> bool {
     // Harsh noise symbols (@, #, $, *, ~, |, \, •) typical of title page OCR garbage (e.g. "I@II#O*$", "•PA")
     let harsh_symbols = trimmed
         .chars()
-        .filter(|c| matches!(c, '@' | '#' | '$' | '*' | '~' | '|' | '\\' | '^' | '•' | '·' | '●' | '○'))
+        .filter(|c| {
+            matches!(
+                c,
+                '@' | '#' | '$' | '*' | '~' | '|' | '\\' | '^' | '•' | '·' | '●' | '○'
+            )
+        })
         .count();
     if harsh_symbols >= 1
         && (trimmed.chars().any(|c| matches!(c, '•' | '·' | '●' | '○')) || harsh_symbols >= 2)
@@ -1132,7 +1372,12 @@ pub fn add_pure_white_padding(src: &[u8], w: u32, h: u32, pad: u32) -> (Vec<u8>,
 
 /// Saves the captured frame, translation result, and helper response or engine description.
 pub fn dump_ocr_artifacts(frame: &CapturedFrame, raw_json: &str, result_text: &str) {
-    match write_ocr_artifacts(std::path::Path::new("debug/ocr"), frame, raw_json, result_text) {
+    match write_ocr_artifacts(
+        std::path::Path::new("debug/ocr"),
+        frame,
+        raw_json,
+        result_text,
+    ) {
         Ok(dir) => info!("Saved OCR debug dump to {}", dir.display()),
         Err(e) => warn!("Failed to save OCR debug dump: {}", e),
     }
@@ -1146,7 +1391,9 @@ fn write_ocr_artifacts(
 ) -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
     fs::create_dir_all(root)?;
     let root = root.canonicalize()?;
-    let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_nanos();
     let dir = root.join(ts.to_string());
     fs::create_dir(&dir)?;
 
@@ -1155,7 +1402,10 @@ fn write_ocr_artifacts(
     for entry in fs::read_dir(&root)? {
         let entry = entry?;
         if entry.file_type()?.is_dir()
-            && let Some(stamp) = entry.file_name().to_str().and_then(|name| name.parse::<u128>().ok())
+            && let Some(stamp) = entry
+                .file_name()
+                .to_str()
+                .and_then(|name| name.parse::<u128>().ok())
         {
             runs.push((stamp, entry.path()));
         }
@@ -1171,11 +1421,16 @@ fn write_ocr_artifacts(
     for pixel in rgba.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
-    let img = ImageBuffer::<Rgba<u8>, _>::from_raw(frame.width, frame.height, rgba)
-        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, "Invalid captured frame"))?;
+    let img =
+        ImageBuffer::<Rgba<u8>, _>::from_raw(frame.width, frame.height, rgba).ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::InvalidData, "Invalid captured frame")
+        })?;
     img.save(dir.join("frame.png"))?;
     if let Ok(response) = serde_json::from_str::<serde_json::Value>(raw_json) {
-        fs::write(dir.join("recognition.json"), serde_json::to_string_pretty(&response)?)?;
+        fs::write(
+            dir.join("recognition.json"),
+            serde_json::to_string_pretty(&response)?,
+        )?;
     } else {
         fs::write(dir.join("engine.txt"), raw_json)?;
     }
@@ -1254,12 +1509,15 @@ pub fn cluster_lines_into_blocks(
             // Slanted/handwritten line boxes can overlap vertically even when
             // the baselines are distinct. Keep one utterance together without
             // joining two fragments on the same row.
-            let previous = block.lines.last().expect("blocks contain at least one line");
+            let previous = block
+                .lines
+                .last()
+                .expect("blocks contain at least one line");
             let min_h = previous.rect.height.min(line.rect.height).max(1);
-            let center_distance = (line.rect.y + line.rect.height / 2)
-                - (previous.rect.y + previous.rect.height / 2);
-            let overlapping_baselines = v_gap >= -(min_h as f32 * 0.4) as i32
-                && center_distance >= min_h / 2;
+            let center_distance =
+                (line.rect.y + line.rect.height / 2) - (previous.rect.y + previous.rect.height / 2);
+            let overlapping_baselines =
+                v_gap >= -(min_h as f32 * 0.4) as i32 && center_distance >= min_h / 2;
 
             if (v_gap >= -6 || overlapping_baselines) && v_gap <= (avg_line_h * 1.45) as i32 {
                 // Require overlap of at least 30% of the narrower adjacent
@@ -1267,7 +1525,8 @@ pub fn cluster_lines_into_blocks(
                 // labels; the block's union could also bridge separate columns.
                 let overlap = ((line.rect.x as i64 + line.rect.width as i64)
                     .min(previous.rect.x as i64 + previous.rect.width as i64)
-                    - line.rect.x.max(previous.rect.x) as i64).max(0);
+                    - line.rect.x.max(previous.rect.x) as i64)
+                    .max(0);
                 let min_width = line.rect.width.min(previous.rect.width).max(1) as i64;
 
                 if overlap * 10 >= min_width * 3 {
@@ -1280,9 +1539,18 @@ pub fn cluster_lines_into_blocks(
                     let soft_base = trimmed_block.strip_suffix('\u{00ad}');
                     if let Some(base) = soft_base.or_else(|| trimmed_block.strip_suffix('-'))
                         && base.chars().next_back().is_some_and(char::is_alphabetic)
-                        && line.text.trim_start().chars().next().is_some_and(char::is_alphabetic)
+                        && line
+                            .text
+                            .trim_start()
+                            .chars()
+                            .next()
+                            .is_some_and(char::is_alphabetic)
                     {
-                        let prefix = if soft_base.is_some() { base } else { trimmed_block };
+                        let prefix = if soft_base.is_some() {
+                            base
+                        } else {
+                            trimmed_block
+                        };
                         block.text = format!("{}{}", prefix, line.text.trim_start());
                     } else if !block.text.is_empty() {
                         block.text.push(' ');
@@ -1316,34 +1584,88 @@ mod tests {
 
     #[test]
     fn native_passes_resolve_conflicting_baselines_without_merging_neighbours_or_losing_negation() {
-        let line = |text: &str, rect| RecognizedLine { text: text.into(), rect, confidence: None, words: vec![] };
-        let mut lines = vec![line("- EXCUSEME SIR", ScreenRect::new(100, 60, 700, 140)),
-            line("Next line", ScreenRect::new(100, 210, 700, 90))];
-        merge_native_pass(&mut lines, vec![line("EXCUSEME SW", ScreenRect::new(104, 65, 680, 100)),
-            line("EXCUSE ME SIR", ScreenRect::new(100, 67, 675, 92))]);
+        let line = |text: &str, rect| RecognizedLine {
+            text: text.into(),
+            rect,
+            confidence: None,
+            words: vec![],
+        };
+        let mut lines = vec![
+            line("- EXCUSEME SIR", ScreenRect::new(100, 60, 700, 140)),
+            line("Next line", ScreenRect::new(100, 210, 700, 90)),
+        ];
+        merge_native_pass(
+            &mut lines,
+            vec![
+                line("EXCUSEME SW", ScreenRect::new(104, 65, 680, 100)),
+                line("EXCUSE ME SIR", ScreenRect::new(100, 67, 675, 92)),
+            ],
+        );
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0].text, "EXCUSE ME SIR");
         assert_eq!(lines[1].text, "Next line");
-        merge_native_pass(&mut lines, vec![line("EXCUSE ME", ScreenRect::new(100, 76, 501, 82))]);
-        assert_eq!(lines.len(), 2, "a partial prefix must not remain beside its full reading");
+        merge_native_pass(
+            &mut lines,
+            vec![line("EXCUSE ME", ScreenRect::new(100, 76, 501, 82))],
+        );
+        assert_eq!(
+            lines.len(),
+            2,
+            "a partial prefix must not remain beside its full reading"
+        );
         for (clear, alternative) in [("DON'T QUIT", "DONT QUIT"), ("WAIT!", "WARR!")] {
             let rect = ScreenRect::new(100, 100, 240, 20);
             let mut lines = vec![line(clear, rect)];
             merge_native_pass(&mut lines, vec![line(alternative, rect)]);
-            assert_eq!(lines[0].text, clear, "an equal score is not evidence to rewrite existing text");
+            assert_eq!(
+                lines[0].text, clear,
+                "an equal score is not evidence to rewrite existing text"
+            );
         }
         let mut punctuation = vec![line("STOP!", ScreenRect::new(100, 100, 100, 20))];
-        merge_native_pass(&mut punctuation, vec![line("STOP", ScreenRect::new(98, 98, 104, 24))]);
-        assert_eq!(punctuation[0].text, "STOP!", "a larger box without extra words is not a fuller reading");
+        merge_native_pass(
+            &mut punctuation,
+            vec![line("STOP", ScreenRect::new(98, 98, 104, 24))],
+        );
+        assert_eq!(
+            punctuation[0].text, "STOP!",
+            "a larger box without extra words is not a fuller reading"
+        );
         let mut labels = vec![line("ON", ScreenRect::new(100, 100, 10, 40))];
-        merge_native_pass(&mut labels, vec![line("GO", ScreenRect::new(120, 100, 10, 40))]);
-        assert_eq!(labels.len(), 2, "adjacent narrow labels must not compete without horizontal overlap");
-        for (first, second) in [("DO NOT OPEN THE DOOR", "OPEN THE DOOR"),
-                                ("OPEN THE DOOR", "DO NOT OPEN THE DOOR")] {
+        merge_native_pass(
+            &mut labels,
+            vec![line("GO", ScreenRect::new(120, 100, 10, 40))],
+        );
+        assert_eq!(
+            labels.len(),
+            2,
+            "adjacent narrow labels must not compete without horizontal overlap"
+        );
+        for (first, second) in [
+            ("DO NOT OPEN THE DOOR", "OPEN THE DOOR"),
+            ("OPEN THE DOOR", "DO NOT OPEN THE DOOR"),
+        ] {
             let full = ScreenRect::new(100, 100, 240, 20);
             let short = ScreenRect::new(130, 100, 210, 20);
-            let mut lines = vec![line(first, if first.starts_with("DO NOT") { full } else { short })];
-            merge_native_pass(&mut lines, vec![line(second, if second.starts_with("DO NOT") { full } else { short })]);
+            let mut lines = vec![line(
+                first,
+                if first.starts_with("DO NOT") {
+                    full
+                } else {
+                    short
+                },
+            )];
+            merge_native_pass(
+                &mut lines,
+                vec![line(
+                    second,
+                    if second.starts_with("DO NOT") {
+                        full
+                    } else {
+                        short
+                    },
+                )],
+            );
             assert_eq!(lines.len(), 1);
             assert_eq!(lines[0].text, "DO NOT OPEN THE DOOR");
         }
@@ -1352,10 +1674,19 @@ mod tests {
     #[test]
     fn test_merge_keeps_missing_regions_and_uses_confidence() {
         let line = |text: &str, x, confidence| RecognizedLine {
-            confidence, text: text.to_string(), rect: ScreenRect::new(x, 10, 100, 20), words: vec![],
+            confidence,
+            text: text.to_string(),
+            rect: ScreenRect::new(x, 10, 100, 20),
+            words: vec![],
         };
         let mut lines = vec![line("Native", 0, None)];
-        merge_recognized_lines(&mut lines, vec![line("Uncertain", 0, Some(0.6)), line("Missing dialogue", 200, Some(0.95))]);
+        merge_recognized_lines(
+            &mut lines,
+            vec![
+                line("Uncertain", 0, Some(0.6)),
+                line("Missing dialogue", 200, Some(0.95)),
+            ],
+        );
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0].text, "Native");
         merge_recognized_lines(&mut lines, vec![line("Corrected", 0, Some(0.99))]);
@@ -1367,12 +1698,17 @@ mod tests {
     #[test]
     fn merge_does_not_expand_a_short_word_based_on_substring_or_extra_characters() {
         let line = |text: &str, rect, confidence| RecognizedLine {
-            text: text.into(), rect, confidence: Some(confidence), words: vec![],
+            text: text.into(),
+            rect,
+            confidence: Some(confidence),
+            words: vec![],
         };
         let rect = ScreenRect::new(10, 10, 100, 20);
         for (short, longer) in [("IN", "BEGINNER"), ("HE", "THE"), ("GO", "GOLD")] {
-            for (first, second) in [(line(short, rect, 0.99), line(longer, rect, 0.91)),
-                                   (line(longer, rect, 0.91), line(short, rect, 0.99))] {
+            for (first, second) in [
+                (line(short, rect, 0.99), line(longer, rect, 0.91)),
+                (line(longer, rect, 0.91), line(short, rect, 0.99)),
+            ] {
                 let mut lines = vec![first];
                 merge_recognized_lines(&mut lines, vec![second]);
                 assert_eq!(lines.len(), 1);
@@ -1381,21 +1717,29 @@ mod tests {
         }
         let mut lines = vec![line("OPEN THE DOOR", rect, 0.99)];
         merge_recognized_lines(&mut lines, vec![line("DO NOT OPEN THE DOOR", rect, 0.8)]);
-        assert_eq!(lines[0].text, "OPEN THE DOOR", "extra text without additional image coverage is not proof");
+        assert_eq!(
+            lines[0].text, "OPEN THE DOOR",
+            "extra text without additional image coverage is not proof"
+        );
     }
 
     #[test]
     fn test_merge_handwritten_line_removes_all_enclosed_native_duplicates_in_either_order() {
         let line = |text: &str, rect, confidence| RecognizedLine {
-            text: text.into(), rect, confidence, words: vec![],
+            text: text.into(),
+            rect,
+            confidence,
+            words: vec![],
         };
         let native = vec![
             line("finA 044?!", ScreenRect::new(82, 133, 196, 54), None),
             line("firlA our !", ScreenRect::new(87, 125, 195, 56), None),
         ];
         let helper = line("find out?!", ScreenRect::new(74, 126, 214, 65), Some(0.98));
-        for (mut lines, candidates) in [(native.clone(), vec![helper.clone()]),
-                                       (vec![helper.clone()], native)] {
+        for (mut lines, candidates) in [
+            (native.clone(), vec![helper.clone()]),
+            (vec![helper.clone()], native),
+        ] {
             merge_recognized_lines(&mut lines, candidates);
             assert_eq!(lines.len(), 1);
             assert_eq!(lines[0].text, "find out?!");
@@ -1409,8 +1753,10 @@ mod tests {
     #[test]
     fn test_merge_preserves_full_line_over_clipped_tile_in_either_order() {
         let line = |text: &str, width, confidence| RecognizedLine {
-            text: text.to_string(), rect: ScreenRect::new(1100, 20, width, 20),
-            confidence, words: vec![],
+            text: text.to_string(),
+            rect: ScreenRect::new(1100, 20, width, 20),
+            confidence,
+            words: vec![],
         };
         let clipped = line("PLEASE", 100, Some(0.99));
         let full = line("PLEASE FOLLOW INSTRUCTIONS", 300, None);
@@ -1429,8 +1775,10 @@ mod tests {
     #[test]
     fn test_merge_keeps_unique_words_in_overlapping_tile_fragments() {
         let line = |text: &str, x| RecognizedLine {
-            text: text.to_string(), rect: ScreenRect::new(x, 20, 400, 20),
-            confidence: None, words: vec![],
+            text: text.to_string(),
+            rect: ScreenRect::new(x, 20, 400, 20),
+            confidence: None,
+            words: vec![],
         };
         let mut lines = vec![line("PLEASE FOLLOW THE", 1000)];
         merge_recognized_lines(&mut lines, vec![line("FOLLOW THE INSTRUCTIONS", 1100)]);
@@ -1447,32 +1795,54 @@ mod tests {
         for tile in &tiles {
             assert!(tile.width <= 1200 && tile.height <= 1200);
             for y in tile.y..tile.y + tile.height {
-                for x in tile.x..tile.x + tile.width { covered[y as usize * 3840 + x as usize] = true; }
+                for x in tile.x..tile.x + tile.width {
+                    covered[y as usize * 3840 + x as usize] = true;
+                }
             }
         }
         assert!(covered.into_iter().all(|pixel| pixel));
-        let frame = CapturedFrame { bgra_bytes: (0..48).collect(), width: 4, height: 3, offset_x: -100, offset_y: 200 };
+        let frame = CapturedFrame {
+            bgra_bytes: (0..48).collect(),
+            width: 4,
+            height: 3,
+            offset_x: -100,
+            offset_y: 200,
+        };
         let cropped = crop_frame(&frame, ScreenRect::new(1, 1, 2, 2)).unwrap();
         assert_eq!((cropped.offset_x, cropped.offset_y), (-99, 201));
-        assert_eq!(cropped.bgra_bytes, [&frame.bgra_bytes[20..28], &frame.bgra_bytes[36..44]].concat());
+        assert_eq!(
+            cropped.bgra_bytes,
+            [&frame.bgra_bytes[20..28], &frame.bgra_bytes[36..44]].concat()
+        );
         assert!(crop_frame(&frame, ScreenRect::new(3, 0, 2, 1)).is_err());
     }
 
     #[tokio::test]
     async fn test_cancel_guard_runs_when_wait_times_out_or_task_is_aborted() {
-        use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
         let cancelled = Arc::new(AtomicBool::new(false));
         let signal = cancelled.clone();
         let task = async move {
-            let _guard = CancelOnDrop(move || { signal.store(true, Ordering::SeqCst); });
+            let _guard = CancelOnDrop(move || {
+                signal.store(true, Ordering::SeqCst);
+            });
             std::future::pending::<()>().await;
         };
-        assert!(tokio::time::timeout(std::time::Duration::from_millis(5), task).await.is_err());
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(5), task)
+                .await
+                .is_err()
+        );
         assert!(cancelled.load(Ordering::SeqCst));
         cancelled.store(false, Ordering::SeqCst);
         let signal = cancelled.clone();
         let handle = tokio::spawn(async move {
-            let _guard = CancelOnDrop(move || { signal.store(true, Ordering::SeqCst); });
+            let _guard = CancelOnDrop(move || {
+                signal.store(true, Ordering::SeqCst);
+            });
             std::future::pending::<()>().await;
         });
         tokio::task::yield_now().await;
@@ -1528,17 +1898,23 @@ mod tests {
             ("Это приклю-", "чение.", "Это приклю-чение."),
             ("D-", "Did he find out?!", "D-Did he find out?!"),
             ("well-", "known", "well-known"),
-            ("This was an adven\u{00ad}", "ture.", "This was an adventure."),
+            (
+                "This was an adven\u{00ad}",
+                "ture.",
+                "This was an adventure.",
+            ),
             ("Это приклю\u{00ad}", "чение.", "Это приключение."),
         ] {
-            let lines = [first, second].into_iter().enumerate().map(|(i, text)| {
-                RecognizedLine {
+            let lines = [first, second]
+                .into_iter()
+                .enumerate()
+                .map(|(i, text)| RecognizedLine {
                     confidence: None,
                     text: text.to_string(),
                     rect: ScreenRect::new(100, 100 + i as i32 * 24, 200, 20),
                     words: Vec::new(),
-                }
-            }).collect();
+                })
+                .collect();
             let blocks = cluster_lines_into_blocks(lines, None);
             assert_eq!(blocks.len(), 1);
             assert_eq!(blocks[0].text, expected);
@@ -1567,24 +1943,36 @@ mod tests {
     #[test]
     fn test_cluster_handwritten_overlapping_boxes_keeps_complete_utterance() {
         let line = |text: &str, rect| RecognizedLine {
-            text: text.into(), rect, confidence: Some(0.99), words: vec![],
+            text: text.into(),
+            rect,
+            confidence: Some(0.99),
+            words: vec![],
         };
-        let blocks = cluster_lines_into_blocks(vec![
-            line("D-Did he", ScreenRect::new(70, 72, 225, 75)),
-            line("find out?!", ScreenRect::new(74, 126, 214, 65)),
-        ], None);
+        let blocks = cluster_lines_into_blocks(
+            vec![
+                line("D-Did he", ScreenRect::new(70, 72, 225, 75)),
+                line("find out?!", ScreenRect::new(74, 126, 214, 65)),
+            ],
+            None,
+        );
         assert_eq!(blocks.len(), 1);
         assert_eq!(blocks[0].text, "D-Did he find out?!");
 
-        let same_row = cluster_lines_into_blocks(vec![
-            line("Left label", ScreenRect::new(10, 20, 100, 60)),
-            line("Right label", ScreenRect::new(120, 25, 110, 60)),
-        ], None);
+        let same_row = cluster_lines_into_blocks(
+            vec![
+                line("Left label", ScreenRect::new(10, 20, 100, 60)),
+                line("Right label", ScreenRect::new(120, 25, 110, 60)),
+            ],
+            None,
+        );
         assert_eq!(same_row.len(), 2, "same-row labels must remain separate");
-        let other_panel = cluster_lines_into_blocks(vec![
-            line("D-Did he", ScreenRect::new(70, 72, 225, 75)),
-            line("Other bubble", ScreenRect::new(500, 126, 214, 65)),
-        ], None);
+        let other_panel = cluster_lines_into_blocks(
+            vec![
+                line("D-Did he", ScreenRect::new(70, 72, 225, 75)),
+                line("Other bubble", ScreenRect::new(500, 126, 214, 65)),
+            ],
+            None,
+        );
         assert_eq!(other_panel.len(), 2, "nearby panels must remain separate");
     }
 
@@ -1593,20 +1981,33 @@ mod tests {
         for (upper_x, lower_x) in [(20, 65), (65, 20), (20, 50), (20, 45), (45, 20)] {
             for (offset_x, offset_y) in [(0, 0), (-300, 500)] {
                 let upper = RecognizedLine {
-                    text: "YES".into(), confidence: Some(0.99), words: vec![],
+                    text: "YES".into(),
+                    confidence: Some(0.99),
+                    words: vec![],
                     rect: ScreenRect::new(offset_x + upper_x, offset_y + 20, 30, 20),
                 };
                 let lower = RecognizedLine {
-                    text: "NO".into(), confidence: Some(0.99), words: vec![],
+                    text: "NO".into(),
+                    confidence: Some(0.99),
+                    words: vec![],
                     rect: ScreenRect::new(offset_x + lower_x, offset_y + 48, 30, 20),
                 };
                 let pixels = vec![255; 120 * 100 * 4];
                 for reversed in [false, true] {
-                    let lines = if reversed { vec![lower.clone(), upper.clone()] }
-                        else { vec![upper.clone(), lower.clone()] };
-                    let blocks = cluster_lines_into_blocks(lines,
-                        Some((&pixels, 120, 100, offset_x, offset_y)));
-                    assert_eq!(blocks.len(), 2, "labels at {upper_x}/{lower_x} must stay separate");
+                    let lines = if reversed {
+                        vec![lower.clone(), upper.clone()]
+                    } else {
+                        vec![upper.clone(), lower.clone()]
+                    };
+                    let blocks = cluster_lines_into_blocks(
+                        lines,
+                        Some((&pixels, 120, 100, offset_x, offset_y)),
+                    );
+                    assert_eq!(
+                        blocks.len(),
+                        2,
+                        "labels at {upper_x}/{lower_x} must stay separate"
+                    );
                     assert_eq!(blocks[0].text, "YES");
                     assert_eq!(blocks[0].rect, upper.rect);
                     assert_eq!(blocks[1].text, "NO");
@@ -1619,14 +2020,19 @@ mod tests {
     #[test]
     fn test_cluster_matches_the_previous_line_without_bridging_through_block_bounds() {
         let line = |text: &str, x, y, width| RecognizedLine {
-            text: text.into(), rect: ScreenRect::new(x, y, width, 20),
-            confidence: None, words: vec![],
+            text: text.into(),
+            rect: ScreenRect::new(x, y, width, 20),
+            confidence: None,
+            words: vec![],
         };
-        let blocks = cluster_lines_into_blocks(vec![
-            line("A long dialogue line", 10, 20, 180),
-            line("continues", 10, 48, 30),
-            line("Other label", 160, 76, 30),
-        ], None);
+        let blocks = cluster_lines_into_blocks(
+            vec![
+                line("A long dialogue line", 10, 20, 180),
+                line("continues", 10, 48, 30),
+                line("Other label", 160, 76, 30),
+            ],
+            None,
+        );
         assert_eq!(blocks.len(), 2);
         assert_eq!(blocks[0].text, "A long dialogue line continues");
         assert_eq!(blocks[0].lines.len(), 2);
@@ -1634,13 +2040,19 @@ mod tests {
 
         // Centred and indented paragraph lines still overlap the narrower line.
         for middle_x in [20, 90, 140] {
-            let blocks = cluster_lines_into_blocks(vec![
-                line("A long dialogue line", 20, 20, 180),
-                line("continues", middle_x, 48, 40),
-                line("and finishes here", 30, 76, 160),
-            ], None);
+            let blocks = cluster_lines_into_blocks(
+                vec![
+                    line("A long dialogue line", 20, 20, 180),
+                    line("continues", middle_x, 48, 40),
+                    line("and finishes here", 30, 76, 160),
+                ],
+                None,
+            );
             assert_eq!(blocks.len(), 1);
-            assert_eq!(blocks[0].text, "A long dialogue line continues and finishes here");
+            assert_eq!(
+                blocks[0].text,
+                "A long dialogue line continues and finishes here"
+            );
             assert_eq!(blocks[0].lines.len(), 3);
         }
     }
@@ -1855,15 +2267,21 @@ mod tests {
 
     #[test]
     fn test_first_person_words_survive_noise_filter_and_line_grouping() {
-        for word in ["I", "I!", "I...", "I'll", "I’ll", "Iʼll", "I'm", "I’d", "I've"] {
+        for word in [
+            "I", "I!", "I...", "I'll", "I’ll", "Iʼll", "I'm", "I’d", "I've",
+        ] {
             assert!(!is_spike_word(word), "valid English word rejected: {word}");
             assert!(!is_ocr_garbage(word), "valid English line rejected: {word}");
-            let lines = [word, "protect you."].into_iter().enumerate().map(|(i, text)| {
-                RecognizedLine {
-                    text: text.into(), confidence: Some(0.99), words: vec![],
+            let lines = [word, "protect you."]
+                .into_iter()
+                .enumerate()
+                .map(|(i, text)| RecognizedLine {
+                    text: text.into(),
+                    confidence: Some(0.99),
+                    words: vec![],
                     rect: ScreenRect::new(100, 100 + i as i32 * 24, 150, 20),
-                }
-            }).collect();
+                })
+                .collect();
             let blocks = cluster_lines_into_blocks(lines, None);
             assert_eq!(blocks.len(), 1);
             assert_eq!(blocks[0].text, format!("{word} protect you."));
@@ -1884,7 +2302,8 @@ mod tests {
         }
 
         let img = image::open("tests/fixtures/meme_no_pickles.png")
-            .expect("The committed meme fixture must be readable").to_rgba8();
+            .expect("The committed meme fixture must be readable")
+            .to_rgba8();
 
         let (width, height) = (img.width(), img.height());
         let mut bgra = Vec::with_capacity((width * height * 4) as usize);
@@ -1908,7 +2327,11 @@ mod tests {
             .await
             .expect("OCR recognition failed");
 
-        assert_eq!(blocks.len(), 2, "Expected one reading per caption: {blocks:?}");
+        assert_eq!(
+            blocks.len(),
+            2,
+            "Expected one reading per caption: {blocks:?}"
+        );
 
         let full_text = blocks
             .iter()
@@ -1967,7 +2390,8 @@ mod tests {
             return;
         }
         let img = image::open("tests/fixtures/meme_no_pickles.png")
-            .expect("The committed meme fixture must be readable").to_rgba8();
+            .expect("The committed meme fixture must be readable")
+            .to_rgba8();
         let screen_w = 1920;
         // The fixture is 1117px tall. Keep the whole image on this desktop;
         // the old 1080px test silently removed the bottom caption.
@@ -2002,9 +2426,53 @@ mod tests {
         for b in &blocks {
             println!("  Block: '{}' at {:?}", b.text, b.rect);
         }
-        assert_eq!(blocks.len(), 2, "One complete reading per caption: {blocks:?}");
-        assert_eq!(blocks.iter().map(|block| block.text.to_uppercase()).collect::<Vec<_>>().join(" "),
-            "EXCUSE ME SIR SHE ASKED FOR NO PICKLES");
+        assert_eq!(
+            blocks.len(),
+            2,
+            "One complete reading per caption: {blocks:?}"
+        );
+        assert_eq!(
+            blocks
+                .iter()
+                .map(|block| block.text.to_uppercase())
+                .collect::<Vec<_>>()
+                .join(" "),
+            "EXCUSE ME SIR SHE ASKED FOR NO PICKLES"
+        );
+    }
+
+    #[tokio::test]
+    async fn winrt_recovers_faint_caption_at_its_original_screen_position() {
+        if !WinrtOcrEngine::is_language_available("en") {
+            return;
+        }
+        let image = image::open("tests/fixtures/ocr/manga_low_contrast.png")
+            .unwrap()
+            .to_rgba8();
+        let (width, height) = image.dimensions();
+        let mut bgra_bytes = image.into_raw();
+        for pixel in bgra_bytes.as_chunks_mut::<4>().0 {
+            pixel.swap(0, 2);
+        }
+        let offset_x = -1000;
+        let offset_y = 340;
+        let frame = CapturedFrame {
+            bgra_bytes,
+            width,
+            height,
+            offset_x,
+            offset_y,
+        };
+        let engine = WinrtOcrEngine::new("en").unwrap();
+        let blocks = engine.recognize(&frame).await.unwrap();
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(
+            blocks[0].text.to_uppercase(),
+            "WAIT! WE HAVE TO GET OUT OF HERE!"
+        );
+        let rect = blocks[0].rect;
+        assert!((offset_x..offset_x + width as i32).contains(&rect.x));
+        assert!((offset_y..offset_y + height as i32).contains(&rect.y));
     }
 
     #[test]
@@ -2080,53 +2548,106 @@ mod tests {
 
     #[tokio::test]
     async fn test_winrt_pass_accepts_large_padded_frame() {
-        if !WinrtOcrEngine::is_language_available("en") { return; }
+        if !WinrtOcrEngine::is_language_available("en") {
+            return;
+        }
         let engine = WinrtOcrEngine::new("en").unwrap();
         let frame = CapturedFrame {
-            bgra_bytes: vec![255; 3840 * 100 * 4], width: 3840, height: 100,
-            offset_x: 300, offset_y: 400,
+            bgra_bytes: vec![255; 3840 * 100 * 4],
+            width: 3840,
+            height: 100,
+            offset_x: 300,
+            offset_y: 400,
         };
-        engine.recognize_pass_1(&frame).await.expect("Oversized frame must be resized before OCR");
+        engine
+            .recognize_pass_1(&frame)
+            .await
+            .expect("Oversized frame must be resized before OCR");
     }
 
     #[tokio::test]
     async fn tightly_cropped_english_line_is_read_without_distorting_screen_coordinates() {
-        if !WinrtOcrEngine::is_language_available("en") { return; }
-        let rgba = image::open("tests/fixtures/ocr/small_subtitle.png").unwrap().to_rgba8();
+        if !WinrtOcrEngine::is_language_available("en") {
+            return;
+        }
+        let rgba = image::open("tests/fixtures/ocr/small_subtitle.png")
+            .unwrap()
+            .to_rgba8();
         let (width, height) = rgba.dimensions();
         let mut bytes = rgba.into_raw();
-        for pixel in bytes.chunks_exact_mut(4) { pixel.swap(0, 2); }
-        let frame = CapturedFrame { bgra_bytes: bytes, width, height, offset_x: -300, offset_y: 500 };
+        for pixel in bytes.as_chunks_mut::<4>().0 {
+            pixel.swap(0, 2);
+        }
+        let frame = CapturedFrame {
+            bgra_bytes: bytes,
+            width,
+            height,
+            offset_x: -300,
+            offset_y: 500,
+        };
         // 17px-high crop returned no raw WinRT lines before background padding.
         let crop = crop_frame(&frame, ScreenRect::new(208, 82, 226, 17)).unwrap();
         let engine = WinrtOcrEngine::new("en").unwrap();
         let lines = engine.recognize_raw(&crop).await.unwrap();
-        let text = lines.iter().map(|line| line.text.as_str()).collect::<Vec<_>>().join(" ");
-        assert!(text.contains("Please wait for the next mission"), "Unexpected crop reading: {text}");
+        let text = lines
+            .iter()
+            .map(|line| line.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            text.contains("Please wait for the next mission"),
+            "Unexpected crop reading: {text}"
+        );
         let words: Vec<_> = lines.iter().flat_map(|line| &line.words).collect();
-        let word = words.iter().find(|word| word.text.eq_ignore_ascii_case("wait")).unwrap();
-        assert!(word.rect.contains(273 - 300, 89 + 500), "Padding shifted the cursor word: {:?}", word.rect);
-        assert!(words.iter().all(|word| word.rect.x >= crop.offset_x && word.rect.y >= crop.offset_y));
+        let word = words
+            .iter()
+            .find(|word| word.text.eq_ignore_ascii_case("wait"))
+            .unwrap();
+        assert!(
+            word.rect.contains(273 - 300, 89 + 500),
+            "Padding shifted the cursor word: {:?}",
+            word.rect
+        );
+        assert!(
+            words
+                .iter()
+                .all(|word| word.rect.x >= crop.offset_x && word.rect.y >= crop.offset_y)
+        );
     }
 
     #[test]
     fn test_debug_artifacts_are_labelled_and_bounded() {
         let temp_dir = std::env::temp_dir();
-        let root = temp_dir.join(format!("screen_translator_dump_test_{}",
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let root = temp_dir.join(format!(
+            "screen_translator_dump_test_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
         assert_eq!(root.parent(), Some(temp_dir.as_path()));
         fs::create_dir(&root).unwrap();
-        for stamp in 0..20 { fs::create_dir(root.join(stamp.to_string())).unwrap(); }
+        for stamp in 0..20 {
+            fs::create_dir(root.join(stamp.to_string())).unwrap();
+        }
         fs::create_dir(root.join("keep_me")).unwrap();
         let frame = CapturedFrame {
-            bgra_bytes: vec![0, 0, 255, 255], width: 1, height: 1, offset_x: 0, offset_y: 0,
+            bgra_bytes: vec![0, 0, 255, 255],
+            width: 1,
+            height: 1,
+            offset_x: 0,
+            offset_y: 0,
         };
         let first = write_ocr_artifacts(&root, &frame, "WinRT OCR", "result").unwrap();
         assert!(first.join("frame.png").exists());
-        assert_eq!(fs::read_to_string(first.join("engine.txt")).unwrap(), "WinRT OCR");
+        assert_eq!(
+            fs::read_to_string(first.join("engine.txt")).unwrap(),
+            "WinRT OCR"
+        );
         assert!(!first.join("raw.json").exists() && !first.join("input.png").exists());
         let second = write_ocr_artifacts(&root, &frame, r#"{"lines":[]}"#, "result").unwrap();
-        let response: serde_json::Value = serde_json::from_slice(&fs::read(second.join("recognition.json")).unwrap()).unwrap();
+        let response: serde_json::Value =
+            serde_json::from_slice(&fs::read(second.join("recognition.json")).unwrap()).unwrap();
         assert!(response["lines"].is_array());
         assert!(!second.join("engine.txt").exists());
         assert!(root.join("keep_me").is_dir());
@@ -2134,5 +2655,4 @@ mod tests {
         assert!(!root.join("0").exists() && !root.join("1").exists());
         fs::remove_dir_all(&root).unwrap();
     }
-
 }

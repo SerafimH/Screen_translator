@@ -28,7 +28,13 @@ jobs:
           architecture: x64
 
       - name: Install stable Rust
-        run: rustup toolchain install stable --profile minimal --no-self-update
+        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy --no-self-update
+
+      - name: Check Rust formatting and lints
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo +stable fmt --all -- --check
+          cargo +stable clippy --locked --all-targets -- -D warnings
 
       - name: Verify release tag and Cargo version
         if: github.ref_type == 'tag'
@@ -59,6 +65,15 @@ jobs:
       - name: Run Rust tests
         # WinRT's timed OCR passes share the runner with other OCR tests.
         run: cargo +stable test --locked -- --test-threads=1
+
+      - name: Check English OCR corpus
+        env:
+          RUSTUP_TOOLCHAIN: stable
+          PYTHONIOENCODING: utf-8
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          .\ocr_helper\.venv\Scripts\python.exe -m ocr_helper.benchmark --output target/rapidocr-quality.json
+          .\ocr_helper\.venv\Scripts\python.exe audit/probes.py --min-winrt-passes 12
 
       - name: Build Windows executables
         if: github.ref_type == 'tag'

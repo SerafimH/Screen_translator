@@ -16,15 +16,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, FindWindowW,
     GWL_EXSTYLE, GWLP_USERDATA, GetCursorPos, GetForegroundWindow, GetMessageW, GetSystemMetrics,
     GetWindowLongPtrW, GetWindowThreadProcessId, HHOOK, HWND_TOPMOST, IDC_CROSS, KBDLLHOOKSTRUCT,
-    LLKHF_ALTDOWN, LLKHF_UP, LoadCursorW, MSG, MSLLHOOKSTRUCT, PostMessageW, PostQuitMessage, RegisterClassW,
-    SET_WINDOW_POS_FLAGS, SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN, SM_CYVIRTUALSCREEN,
-    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SMTO_ABORTIFHUNG, SW_SHOW, SWP_FRAMECHANGED,
-    SWP_NOACTIVATE, SWP_SHOWWINDOW, SendMessageTimeoutW, SetCursor, SetForegroundWindow,
-    SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, ShowWindow,
-    TranslateMessage, UnhookWindowsHookEx, WDA_EXCLUDEFROMCAPTURE, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_APP,
-    WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_NCDESTROY, WM_NCHITTEST, WM_SETCURSOR, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSW,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    LLKHF_ALTDOWN, LLKHF_UP, LoadCursorW, MSG, MSLLHOOKSTRUCT, PostMessageW, PostQuitMessage,
+    RegisterClassW, SET_WINDOW_POS_FLAGS, SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN,
+    SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SMTO_ABORTIFHUNG, SW_SHOW,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_SHOWWINDOW, SendMessageTimeoutW, SetCursor,
+    SetForegroundWindow, SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos,
+    SetWindowsHookExW, ShowWindow, TranslateMessage, UnhookWindowsHookEx, WDA_EXCLUDEFROMCAPTURE,
+    WH_KEYBOARD_LL, WH_MOUSE_LL, WM_APP, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
+    WM_HOTKEY, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCDESTROY,
+    WM_NCHITTEST, WM_SETCURSOR, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::{Result, w};
 
@@ -80,11 +81,17 @@ impl SaveButtonState {
     }
 }
 
-unsafe extern "system" fn low_level_mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+unsafe extern "system" fn low_level_mouse_proc(
+    code: i32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
     let msg = wparam.0 as u32;
     if code >= 0 && lparam.0 != 0 && matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONUP) {
         let mouse = unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) };
-        let (handled, card) = SAVE_BUTTON.lock().unwrap_or_else(|e| e.into_inner())
+        let (handled, card) = SAVE_BUTTON
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
             .mouse_event(msg, mouse.pt);
         if let Some(card) = card
             && let Some(tx) = HOOK_TX.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
@@ -160,8 +167,11 @@ unsafe extern "system" fn low_level_keyboard_proc(
                 let win_down = (unsafe { GetAsyncKeyState(VK_LWIN.0 as i32) } as u16 & 0x8000) != 0
                     || (unsafe { GetAsyncKeyState(VK_RWIN.0 as i32) } as u16 & 0x8000) != 0;
 
-                let transition = SHIFT_KEYS.lock().unwrap_or_else(|e| e.into_inner())
-                    .update(key, true, !alt_down && !ctrl_down && !win_down);
+                let transition = SHIFT_KEYS.lock().unwrap_or_else(|e| e.into_inner()).update(
+                    key,
+                    true,
+                    !alt_down && !ctrl_down && !win_down,
+                );
                 if transition == Some(true) {
                     SHIFT_HELD.store(true, Ordering::SeqCst);
                     let mut pt = POINT::default();
@@ -173,7 +183,9 @@ unsafe extern "system" fn low_level_keyboard_proc(
                     }
                 }
             } else if is_key_up {
-                let transition = SHIFT_KEYS.lock().unwrap_or_else(|e| e.into_inner())
+                let transition = SHIFT_KEYS
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
                     .update(key, false, false);
                 if transition == Some(false) {
                     SHIFT_HELD.store(false, Ordering::SeqCst);
@@ -411,9 +423,19 @@ fn virtual_screen_bounds() -> ScreenRect {
         let width = GetSystemMetrics(SM_CXVIRTUALSCREEN);
         let height = GetSystemMetrics(SM_CYVIRTUALSCREEN);
         if width > 0 && height > 0 {
-            ScreenRect::new(GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN), width, height)
+            ScreenRect::new(
+                GetSystemMetrics(SM_XVIRTUALSCREEN),
+                GetSystemMetrics(SM_YVIRTUALSCREEN),
+                width,
+                height,
+            )
         } else {
-            ScreenRect::new(0, 0, GetSystemMetrics(SM_CXSCREEN).max(1), GetSystemMetrics(SM_CYSCREEN).max(1))
+            ScreenRect::new(
+                0,
+                0,
+                GetSystemMetrics(SM_CXSCREEN).max(1),
+                GetSystemMetrics(SM_CYSCREEN).max(1),
+            )
         }
     }
 }
@@ -422,7 +444,9 @@ fn virtual_screen_bounds() -> ScreenRect {
 unsafe fn refresh_display_geometry(hwnd: HWND, bounds: ScreenRect) -> Result<()> {
     let was_dragging = {
         let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut WindowThreadState;
-        if ptr.is_null() { return Ok(()); }
+        if ptr.is_null() {
+            return Ok(());
+        }
         let state = unsafe { &mut *ptr };
         state.renderer.reconfigure(bounds)?;
         state.virtual_x = bounds.x;
@@ -431,7 +455,8 @@ unsafe fn refresh_display_geometry(hwnd: HWND, bounds: ScreenRect) -> Result<()>
         state.virtual_h = bounds.height;
         let mut shared = state.shared_state.lock().unwrap_or_else(|e| e.into_inner());
         if shared.active_roi.is_some_and(|roi| {
-            roi.x < bounds.x || roi.y < bounds.y
+            roi.x < bounds.x
+                || roi.y < bounds.y
                 || roi.x as i64 + roi.width as i64 > bounds.x as i64 + bounds.width as i64
                 || roi.y as i64 + roi.height as i64 > bounds.y as i64 + bounds.height as i64
         }) {
@@ -443,9 +468,19 @@ unsafe fn refresh_display_geometry(hwnd: HWND, bounds: ScreenRect) -> Result<()>
         was_dragging
     };
     SAVE_BUTTON.lock().unwrap_or_else(|e| e.into_inner()).target = None;
-    if was_dragging { let _ = unsafe { ReleaseCapture() }; }
+    if was_dragging {
+        let _ = unsafe { ReleaseCapture() };
+    }
     unsafe {
-        SetWindowPos(hwnd, Some(HWND_TOPMOST), bounds.x, bounds.y, bounds.width, bounds.height, SWP_NOACTIVATE)?;
+        SetWindowPos(
+            hwnd,
+            Some(HWND_TOPMOST),
+            bounds.x,
+            bounds.y,
+            bounds.width,
+            bounds.height,
+            SWP_NOACTIVATE,
+        )?;
         PostMessageW(Some(hwnd), WM_APP_UPDATE_STATE, WPARAM(0), LPARAM(0))?;
     }
     Ok(())
@@ -506,7 +541,8 @@ impl OverlayManager {
                 }
 
                 let bounds = virtual_screen_bounds();
-                let (virtual_x, virtual_y, virtual_w, virtual_h) = (bounds.x, bounds.y, bounds.width, bounds.height);
+                let (virtual_x, virtual_y, virtual_w, virtual_h) =
+                    (bounds.x, bounds.y, bounds.width, bounds.height);
 
                 let cross_cursor = LoadCursorW(None, IDC_CROSS).unwrap_or_default();
 
@@ -747,48 +783,69 @@ unsafe extern "system" fn overlay_wndproc(
         WM_NCHITTEST if unsafe { (*state_ptr).mode == AppMode::SelectingRoi } => LRESULT(HTCLIENT),
 
         WM_APP_UPDATE_STATE => {
-            unsafe { with_window_state(hwnd, render_current_scene); }
+            unsafe {
+                with_window_state(hwnd, render_current_scene);
+            }
             LRESULT(0)
         }
 
         WM_APP_CLEAR => {
-            unsafe { with_window_state(hwnd, render_current_scene); }
+            unsafe {
+                with_window_state(hwnd, render_current_scene);
+            }
             LRESULT(0)
         }
 
         WM_HOTKEY => {
             let id = wparam.0 as i32;
             match id {
-                HOTKEY_TRANSLATE => {
-                    unsafe { with_window_state(hwnd, |state| { let _ = state.event_tx.send(AppEvent::TriggerTranslate); }); }
-                }
-                HOTKEY_SELECT_ROI => {
-                    unsafe { enter_selection_mode(hwnd); }
-                }
-                HOTKEY_TOGGLE_AUTO => {
-                    unsafe { with_window_state(hwnd, |state| { let _ = state.event_tx.send(AppEvent::ToggleAutoMode); }); }
-                }
-                HOTKEY_CYCLE_PROVIDER => {
-                    unsafe { with_window_state(hwnd, |state| { let _ = state.event_tx.send(AppEvent::CycleProvider); }); }
-                }
-                HOTKEY_CYCLE_OCR_MODE => {
-                    unsafe { with_window_state(hwnd, |state| { let _ = state.event_tx.send(AppEvent::CycleOcrMode); }); }
-                }
+                HOTKEY_TRANSLATE => unsafe {
+                    with_window_state(hwnd, |state| {
+                        let _ = state.event_tx.send(AppEvent::TriggerTranslate);
+                    });
+                },
+                HOTKEY_SELECT_ROI => unsafe {
+                    enter_selection_mode(hwnd);
+                },
+                HOTKEY_TOGGLE_AUTO => unsafe {
+                    with_window_state(hwnd, |state| {
+                        let _ = state.event_tx.send(AppEvent::ToggleAutoMode);
+                    });
+                },
+                HOTKEY_CYCLE_PROVIDER => unsafe {
+                    with_window_state(hwnd, |state| {
+                        let _ = state.event_tx.send(AppEvent::CycleProvider);
+                    });
+                },
+                HOTKEY_CYCLE_OCR_MODE => unsafe {
+                    with_window_state(hwnd, |state| {
+                        let _ = state.event_tx.send(AppEvent::CycleOcrMode);
+                    });
+                },
                 HOTKEY_CLEAR => {
                     // Synchronous UI clearing here is intentional for immediate visual responsiveness;
                     // it is completely idempotent with respect to AppEvent::Clear handled in the main app loop.
-                    unsafe { with_window_state(hwnd, |state| {
-                        let _ = state.event_tx.send(AppEvent::Clear);
-                        let mut s = state.shared_state.lock().unwrap_or_else(|e| e.into_inner());
-                        s.current_blocks.clear();
-                        s.active_roi = None;
-                        s.status_msg = Some("Очищено".to_string());
-                        s.is_loading = false;
-                    }); }
-                    unsafe { with_window_state(hwnd, render_current_scene); }
+                    unsafe {
+                        with_window_state(hwnd, |state| {
+                            let _ = state.event_tx.send(AppEvent::Clear);
+                            let mut s =
+                                state.shared_state.lock().unwrap_or_else(|e| e.into_inner());
+                            s.current_blocks.clear();
+                            s.active_roi = None;
+                            s.status_msg = Some("Очищено".to_string());
+                            s.is_loading = false;
+                        });
+                    }
+                    unsafe {
+                        with_window_state(hwnd, render_current_scene);
+                    }
                 }
                 HOTKEY_QUIT => {
-                    unsafe { with_window_state(hwnd, |state| { let _ = state.event_tx.send(AppEvent::Quit); }); }
+                    unsafe {
+                        with_window_state(hwnd, |state| {
+                            let _ = state.event_tx.send(AppEvent::Quit);
+                        });
+                    }
                     let _ = unsafe { DestroyWindow(hwnd) };
                 }
                 _ => {}
@@ -807,67 +864,94 @@ unsafe extern "system" fn overlay_wndproc(
         WM_LBUTTONDOWN if unsafe { (*state_ptr).mode == AppMode::SelectingRoi } => {
             let mut pt = POINT::default();
             let _ = unsafe { GetCursorPos(&mut pt) };
-            unsafe { with_window_state(hwnd, |state| {
-                state.is_dragging = true;
-                state.drag_start = pt;
-                state.drag_current = pt;
-            }); }
+            unsafe {
+                with_window_state(hwnd, |state| {
+                    state.is_dragging = true;
+                    state.drag_start = pt;
+                    state.drag_current = pt;
+                });
+            }
             unsafe { SetCapture(hwnd) };
             request_render(hwnd);
             LRESULT(0)
         }
 
-        WM_MOUSEMOVE if unsafe { (*state_ptr).mode == AppMode::SelectingRoi && (*state_ptr).is_dragging } => {
+        WM_MOUSEMOVE
+            if unsafe {
+                (*state_ptr).mode == AppMode::SelectingRoi && (*state_ptr).is_dragging
+            } =>
+        {
             let mut pt = POINT::default();
             let _ = unsafe { GetCursorPos(&mut pt) };
-            unsafe { with_window_state(hwnd, |state| state.drag_current = pt); }
+            unsafe {
+                with_window_state(hwnd, |state| state.drag_current = pt);
+            }
             request_render(hwnd);
             LRESULT(0)
         }
 
-        WM_LBUTTONUP if unsafe { (*state_ptr).mode == AppMode::SelectingRoi && (*state_ptr).is_dragging } => {
+        WM_LBUTTONUP
+            if unsafe {
+                (*state_ptr).mode == AppMode::SelectingRoi && (*state_ptr).is_dragging
+            } =>
+        {
             let mut pt = POINT::default();
             let _ = unsafe { GetCursorPos(&mut pt) };
-            let rect = unsafe { with_window_state(hwnd, |state| {
-                state.drag_current = pt;
-                ScreenRect::from_points(state.drag_start.x, state.drag_start.y, pt.x, pt.y)
-            }) }.expect("the message starts with live window state");
-            unsafe { exit_selection_mode(hwnd); }
+            let rect = unsafe {
+                with_window_state(hwnd, |state| {
+                    state.drag_current = pt;
+                    ScreenRect::from_points(state.drag_start.x, state.drag_start.y, pt.x, pt.y)
+                })
+            }
+            .expect("the message starts with live window state");
+            unsafe {
+                exit_selection_mode(hwnd);
+            }
 
             // The focus/capture transitions above may have reentered or even
             // destroyed the window. Reacquire instead of reusing state_ptr.
-            unsafe { with_window_state(hwnd, |state| {
-            if rect.width > 20 && rect.height > 20 {
-                {
-                    let mut s = state.shared_state.lock().unwrap_or_else(|e| e.into_inner());
-                    s.active_roi = Some(rect);
-                    s.status_msg = Some(format!("Область выбрана: {}x{}", rect.width, rect.height));
-                }
-                let _ = state.event_tx.send(AppEvent::RoiSelected(rect));
-            } else if rect.width <= 5 && rect.height <= 5 {
-                {
-                    let mut s = state.shared_state.lock().unwrap_or_else(|e| e.into_inner());
-                    s.active_roi = None;
-                    s.status_msg = Some("Область сброшена (полный экран)".to_string());
-                }
-                let _ = state.event_tx.send(AppEvent::ResetRoi);
-            } else {
-                {
-                    let mut s = state.shared_state.lock().unwrap_or_else(|e| e.into_inner());
-                    s.status_msg = Some("Выделение слишком мало".to_string());
-                }
+            unsafe {
+                with_window_state(hwnd, |state| {
+                    if rect.width > 20 && rect.height > 20 {
+                        {
+                            let mut s =
+                                state.shared_state.lock().unwrap_or_else(|e| e.into_inner());
+                            s.active_roi = Some(rect);
+                            s.status_msg =
+                                Some(format!("Область выбрана: {}x{}", rect.width, rect.height));
+                        }
+                        let _ = state.event_tx.send(AppEvent::RoiSelected(rect));
+                    } else if rect.width <= 5 && rect.height <= 5 {
+                        {
+                            let mut s =
+                                state.shared_state.lock().unwrap_or_else(|e| e.into_inner());
+                            s.active_roi = None;
+                            s.status_msg = Some("Область сброшена (полный экран)".to_string());
+                        }
+                        let _ = state.event_tx.send(AppEvent::ResetRoi);
+                    } else {
+                        {
+                            let mut s =
+                                state.shared_state.lock().unwrap_or_else(|e| e.into_inner());
+                            s.status_msg = Some("Выделение слишком мало".to_string());
+                        }
+                    }
+                });
             }
-            }); }
             request_render(hwnd);
             LRESULT(0)
         }
 
         WM_KEYDOWN if unsafe { (*state_ptr).mode == AppMode::SelectingRoi } && wparam.0 == 0x1B => {
-            unsafe { exit_selection_mode(hwnd); }
-            unsafe { with_window_state(hwnd, |state| {
-                let mut s = state.shared_state.lock().unwrap_or_else(|e| e.into_inner());
-                s.status_msg = Some("Выделение отменено".to_string());
-            }); }
+            unsafe {
+                exit_selection_mode(hwnd);
+            }
+            unsafe {
+                with_window_state(hwnd, |state| {
+                    let mut s = state.shared_state.lock().unwrap_or_else(|e| e.into_inner());
+                    s.status_msg = Some("Выделение отменено".to_string());
+                });
+            }
             request_render(hwnd);
             LRESULT(0)
         }
@@ -878,9 +962,9 @@ unsafe extern "system" fn overlay_wndproc(
         }
 
         WM_DESTROY => {
-            let (mouse_hook, keyboard_hook) = unsafe {
-                with_window_state(hwnd, |state| (state.mouse_hook, state.keyboard_hook))
-            }.expect("the message starts with live window state");
+            let (mouse_hook, keyboard_hook) =
+                unsafe { with_window_state(hwnd, |state| (state.mouse_hook, state.keyboard_hook)) }
+                    .expect("the message starts with live window state");
             if !mouse_hook.is_invalid() {
                 let _ = unsafe { UnhookWindowsHookEx(mouse_hook) };
             }
@@ -925,14 +1009,21 @@ std::thread_local! {
 
 /// Only call on the owning window thread. Selection/focus/capture transitions
 /// must be performed after the closure returns; no state reference can escape.
-unsafe fn with_window_state<T>(hwnd: HWND, action: impl FnOnce(&mut WindowThreadState) -> T) -> Option<T> {
+unsafe fn with_window_state<T>(
+    hwnd: HWND,
+    action: impl FnOnce(&mut WindowThreadState) -> T,
+) -> Option<T> {
     let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut WindowThreadState;
-    if ptr.is_null() { return None; }
+    if ptr.is_null() {
+        return None;
+    }
     #[cfg(test)]
     struct AccessGuard;
     #[cfg(test)]
     impl Drop for AccessGuard {
-        fn drop(&mut self) { WINDOW_STATE_ACCESS_DEPTH.with(|depth| depth.set(depth.get() - 1)); }
+        fn drop(&mut self) {
+            WINDOW_STATE_ACCESS_DEPTH.with(|depth| depth.set(depth.get() - 1));
+        }
     }
     #[cfg(test)]
     let _access = {
@@ -948,13 +1039,26 @@ fn request_render(hwnd: HWND) {
 
 unsafe fn enter_selection_mode(hwnd: HWND) {
     let fg_hwnd = unsafe { GetForegroundWindow() };
-    let Some(Some(bounds)) = (unsafe { with_window_state(hwnd, |state| {
-        if state.mode == AppMode::SelectingRoi { return None; }
-        if fg_hwnd != hwnd { state.previous_foreground_hwnd = fg_hwnd; }
-        state.mode = AppMode::SelectingRoi;
-        state.is_dragging = false;
-        Some(ScreenRect::new(state.virtual_x, state.virtual_y, state.virtual_w, state.virtual_h))
-    }) }) else { return; };
+    let Some(Some(bounds)) = (unsafe {
+        with_window_state(hwnd, |state| {
+            if state.mode == AppMode::SelectingRoi {
+                return None;
+            }
+            if fg_hwnd != hwnd {
+                state.previous_foreground_hwnd = fg_hwnd;
+            }
+            state.mode = AppMode::SelectingRoi;
+            state.is_dragging = false;
+            Some(ScreenRect::new(
+                state.virtual_x,
+                state.virtual_y,
+                state.virtual_w,
+                state.virtual_h,
+            ))
+        })
+    }) else {
+        return;
+    };
 
     // State borrows ended before these calls: positioning/focus changes can
     // synchronously dispatch another overlay_wndproc invocation.
@@ -999,13 +1103,25 @@ unsafe fn enter_selection_mode(hwnd: HWND) {
 }
 
 unsafe fn exit_selection_mode(hwnd: HWND) {
-    let Some((bounds, previous_foreground)) = (unsafe { with_window_state(hwnd, |state| {
-        state.is_dragging = false;
-        state.mode = AppMode::Normal;
-        let previous_foreground = state.previous_foreground_hwnd;
-        state.previous_foreground_hwnd = HWND(core::ptr::null_mut());
-        (ScreenRect::new(state.virtual_x, state.virtual_y, state.virtual_w, state.virtual_h), previous_foreground)
-    }) }) else { return; };
+    let Some((bounds, previous_foreground)) = (unsafe {
+        with_window_state(hwnd, |state| {
+            state.is_dragging = false;
+            state.mode = AppMode::Normal;
+            let previous_foreground = state.previous_foreground_hwnd;
+            state.previous_foreground_hwnd = HWND(core::ptr::null_mut());
+            (
+                ScreenRect::new(
+                    state.virtual_x,
+                    state.virtual_y,
+                    state.virtual_w,
+                    state.virtual_h,
+                ),
+                previous_foreground,
+            )
+        })
+    }) else {
+        return;
+    };
 
     // ReleaseCapture, positioning and focus restoration can all reenter. Only
     // owned values remain here, so nested callbacks can safely access state.
@@ -1069,9 +1185,14 @@ mod tests {
     }
 
     unsafe extern "system" fn selection_test_wndproc(
-        hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM,
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
     ) -> LRESULT {
-        use windows::Win32::UI::WindowsAndMessaging::{WM_CAPTURECHANGED, WM_WINDOWPOSCHANGING, WINDOWPOS};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            WINDOWPOS, WM_CAPTURECHANGED, WM_WINDOWPOSCHANGING,
+        };
         if matches!(msg, WM_WINDOWPOSCHANGING | WM_CAPTURECHANGED) {
             let has_state = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } != 0;
             if has_state {
@@ -1082,14 +1203,17 @@ mod tests {
                     POSITION_REENTRIES.with(|count| count.set(count.get() + 1));
                     // Exercise nested mutable state access, as other handled
                     // messages do, while keeping the regression window hidden.
-                    unsafe { with_window_state(hwnd, |state| state.drag_current.x += 1); }
+                    unsafe {
+                        with_window_state(hwnd, |state| state.drag_current.x += 1);
+                    }
                 } else {
                     CAPTURE_REENTRIES.with(|count| count.set(count.get() + 1));
                 }
             }
             if msg == WM_WINDOWPOSCHANGING && lparam.0 != 0 {
                 let position = unsafe { &mut *(lparam.0 as *mut WINDOWPOS) };
-                position.flags = SET_WINDOW_POS_FLAGS((position.flags.0 & !SWP_SHOWWINDOW.0) | SWP_NOACTIVATE.0);
+                position.flags =
+                    SET_WINDOW_POS_FLAGS((position.flags.0 & !SWP_SHOWWINDOW.0) | SWP_NOACTIVATE.0);
             }
         }
         unsafe { overlay_wndproc(hwnd, msg, wparam, lparam) }
@@ -1103,44 +1227,92 @@ mod tests {
         let instance = unsafe { GetModuleHandleW(None).unwrap() };
         let class = w!("ScreenTranslatorSelectionReentryTest");
         let window_class = WNDCLASSW {
-            lpfnWndProc: Some(selection_test_wndproc), hInstance: instance.into(),
-            lpszClassName: class, ..Default::default()
+            lpfnWndProc: Some(selection_test_wndproc),
+            hInstance: instance.into(),
+            lpszClassName: class,
+            ..Default::default()
         };
-        unsafe { RegisterClassW(&window_class); }
-        let hwnd = unsafe { CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE, class, w!("Hidden selection test"),
-            WS_POPUP, 0, 0, 300, 200, None, None, Some(instance.into()), None,
-        ).unwrap() };
+        unsafe {
+            RegisterClassW(&window_class);
+        }
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE,
+                class,
+                w!("Hidden selection test"),
+                WS_POPUP,
+                0,
+                0,
+                300,
+                200,
+                None,
+                None,
+                Some(instance.into()),
+                None,
+            )
+            .unwrap()
+        };
         let (event_tx, mut event_rx) = unbounded_channel();
         let shared = Arc::new(Mutex::new(OverlaySharedState::default()));
         let state = Box::new(WindowThreadState {
-            hwnd, renderer: OverlayRenderer::new(0, 0, 300, 200, "Segoe UI", 16.0, 0.9).unwrap(),
-            mode: AppMode::Normal, virtual_x: 0, virtual_y: 0, virtual_w: 300, virtual_h: 200,
-            is_dragging: false, drag_start: POINT::default(), drag_current: POINT::default(),
-            shared_state: shared.clone(), event_tx, keyboard_hook: HHOOK(core::ptr::null_mut()),
-            mouse_hook: HHOOK(core::ptr::null_mut()), previous_foreground_hwnd: HWND(core::ptr::null_mut()),
+            hwnd,
+            renderer: OverlayRenderer::new(0, 0, 300, 200, "Segoe UI", 16.0, 0.9).unwrap(),
+            mode: AppMode::Normal,
+            virtual_x: 0,
+            virtual_y: 0,
+            virtual_w: 300,
+            virtual_h: 200,
+            is_dragging: false,
+            drag_start: POINT::default(),
+            drag_current: POINT::default(),
+            shared_state: shared.clone(),
+            event_tx,
+            keyboard_hook: HHOOK(core::ptr::null_mut()),
+            mouse_hook: HHOOK(core::ptr::null_mut()),
+            previous_foreground_hwnd: HWND(core::ptr::null_mut()),
         });
         let ptr = Box::into_raw(state);
         unsafe {
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, ptr as isize);
-            SendMessageW(hwnd, WM_HOTKEY, Some(WPARAM(HOTKEY_SELECT_ROI as usize)), None);
+            SendMessageW(
+                hwnd,
+                WM_HOTKEY,
+                Some(WPARAM(HOTKEY_SELECT_ROI as usize)),
+                None,
+            );
         }
         assert_eq!(unsafe { (*ptr).mode }, AppMode::SelectingRoi);
-        unsafe { SendMessageW(hwnd, WM_LBUTTONDOWN, None, None); }
+        unsafe {
+            SendMessageW(hwnd, WM_LBUTTONDOWN, None, None);
+        }
         assert!(unsafe { (*ptr).is_dragging });
         let mut cursor = POINT::default();
-        unsafe { GetCursorPos(&mut cursor).unwrap(); }
-        unsafe { with_window_state(hwnd, |state| {
-            state.drag_start = POINT { x: cursor.x - 100, y: cursor.y - 100 };
-        }); }
-        unsafe { SendMessageW(hwnd, WM_LBUTTONUP, None, None); }
+        unsafe {
+            GetCursorPos(&mut cursor).unwrap();
+        }
+        unsafe {
+            with_window_state(hwnd, |state| {
+                state.drag_start = POINT {
+                    x: cursor.x - 100,
+                    y: cursor.y - 100,
+                };
+            });
+        }
+        unsafe {
+            SendMessageW(hwnd, WM_LBUTTONUP, None, None);
+        }
         assert_eq!(unsafe { (*ptr).mode }, AppMode::Normal);
         assert!(!unsafe { (*ptr).is_dragging });
         assert!(matches!(event_rx.try_recv(), Ok(AppEvent::RoiSelected(_))));
         let selected = shared.lock().unwrap().active_roi;
         assert!(selected.is_some());
         unsafe {
-            SendMessageW(hwnd, WM_HOTKEY, Some(WPARAM(HOTKEY_SELECT_ROI as usize)), None);
+            SendMessageW(
+                hwnd,
+                WM_HOTKEY,
+                Some(WPARAM(HOTKEY_SELECT_ROI as usize)),
+                None,
+            );
             SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(0x1B)), None);
         }
         assert_eq!(unsafe { (*ptr).mode }, AppMode::Normal);
@@ -1163,49 +1335,108 @@ mod tests {
         use windows::Win32::Foundation::RECT;
         use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
         let hwnd = unsafe {
-            CreateWindowExW(WS_EX_LAYERED, w!("STATIC"), w!("Display refresh test"), WS_POPUP,
-                0, 0, 300, 200, None, None, None, None).unwrap()
+            CreateWindowExW(
+                WS_EX_LAYERED,
+                w!("STATIC"),
+                w!("Display refresh test"),
+                WS_POPUP,
+                0,
+                0,
+                300,
+                200,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap()
         };
         let (event_tx, mut event_rx) = unbounded_channel();
         let card = TranslationBlock {
-            original_text: "word".to_string(), translated_text: "translation".to_string(),
+            original_text: "word".to_string(),
+            translated_text: "translation".to_string(),
             rect: ScreenRect::new(10, 20, 80, 30),
         };
         let shared = Arc::new(Mutex::new(OverlaySharedState {
-            current_blocks: vec![card.clone()], cursor_card: Some(card),
-            active_roi: Some(ScreenRect::new(10, 20, 80, 30)), ..OverlaySharedState::default()
+            current_blocks: vec![card.clone()],
+            cursor_card: Some(card),
+            active_roi: Some(ScreenRect::new(10, 20, 80, 30)),
+            ..OverlaySharedState::default()
         }));
         let state = Box::new(WindowThreadState {
-            hwnd, renderer: OverlayRenderer::new(0, 0, 300, 200, "Segoe UI", 16.0, 0.9).unwrap(),
-            mode: AppMode::Normal, virtual_x: 0, virtual_y: 0, virtual_w: 300, virtual_h: 200,
-            is_dragging: false, drag_start: POINT::default(), drag_current: POINT::default(),
-            shared_state: shared.clone(), event_tx, keyboard_hook: HHOOK(core::ptr::null_mut()),
-            mouse_hook: HHOOK(core::ptr::null_mut()), previous_foreground_hwnd: HWND(core::ptr::null_mut()),
+            hwnd,
+            renderer: OverlayRenderer::new(0, 0, 300, 200, "Segoe UI", 16.0, 0.9).unwrap(),
+            mode: AppMode::Normal,
+            virtual_x: 0,
+            virtual_y: 0,
+            virtual_w: 300,
+            virtual_h: 200,
+            is_dragging: false,
+            drag_start: POINT::default(),
+            drag_current: POINT::default(),
+            shared_state: shared.clone(),
+            event_tx,
+            keyboard_hook: HHOOK(core::ptr::null_mut()),
+            mouse_hook: HHOOK(core::ptr::null_mut()),
+            previous_foreground_hwnd: HWND(core::ptr::null_mut()),
         });
         let ptr = Box::into_raw(state);
-        unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, ptr as isize); }
+        unsafe {
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, ptr as isize);
+        }
         let bounds = ScreenRect::new(-200, -100, 640, 480);
-        unsafe { refresh_display_geometry(hwnd, bounds).unwrap(); }
+        unsafe {
+            refresh_display_geometry(hwnd, bounds).unwrap();
+        }
         let state = unsafe { &*ptr };
-        assert_eq!((state.virtual_x, state.virtual_y, state.virtual_w, state.virtual_h), (-200, -100, 640, 480));
+        assert_eq!(
+            (
+                state.virtual_x,
+                state.virtual_y,
+                state.virtual_w,
+                state.virtual_h
+            ),
+            (-200, -100, 640, 480)
+        );
         let mut actual = RECT::default();
-        unsafe { GetWindowRect(hwnd, &mut actual).unwrap(); }
-        assert_eq!((actual.left, actual.top, actual.right, actual.bottom), (-200, -100, 440, 380));
+        unsafe {
+            GetWindowRect(hwnd, &mut actual).unwrap();
+        }
+        assert_eq!(
+            (actual.left, actual.top, actual.right, actual.bottom),
+            (-200, -100, 440, 380)
+        );
         assert!(shared.lock().unwrap().active_roi.is_some());
         assert!(event_rx.try_recv().is_err());
         shared.lock().unwrap().active_roi = Some(ScreenRect::new(10000, 10000, 100, 100));
-        unsafe { refresh_display_geometry(hwnd, bounds).unwrap(); }
+        unsafe {
+            refresh_display_geometry(hwnd, bounds).unwrap();
+        }
         assert!(matches!(event_rx.try_recv(), Ok(AppEvent::ResetRoi)));
         assert!(shared.lock().unwrap().active_roi.is_none());
         assert_eq!(shared.lock().unwrap().current_blocks.len(), 1);
         assert!(shared.lock().unwrap().cursor_card.is_some());
         // Exercise both OS notification handlers without changing monitor settings.
         for message in [WM_DISPLAYCHANGE, WM_DPICHANGED] {
-            unsafe { overlay_wndproc(hwnd, message, WPARAM(0), LPARAM(0)); }
+            unsafe {
+                overlay_wndproc(hwnd, message, WPARAM(0), LPARAM(0));
+            }
             let state = unsafe { &*ptr };
             let actual_bounds = virtual_screen_bounds();
-            assert_eq!((state.virtual_x, state.virtual_y, state.virtual_w, state.virtual_h),
-                (actual_bounds.x, actual_bounds.y, actual_bounds.width, actual_bounds.height));
+            assert_eq!(
+                (
+                    state.virtual_x,
+                    state.virtual_y,
+                    state.virtual_w,
+                    state.virtual_h
+                ),
+                (
+                    actual_bounds.x,
+                    actual_bounds.y,
+                    actual_bounds.width,
+                    actual_bounds.height
+                )
+            );
         }
         unsafe {
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
@@ -1219,9 +1450,13 @@ mod tests {
         let rect = ScreenRect::new(-100, 20, 28, 28);
         let card = TranslationBlock {
             original_text: "word (context)".to_string(),
-            translated_text: "translation".to_string(), rect,
+            translated_text: "translation".to_string(),
+            rect,
         };
-        let mut button = SaveButtonState { target: Some((rect, card)), pressed: None };
+        let mut button = SaveButtonState {
+            target: Some((rect, card)),
+            pressed: None,
+        };
         let inside = POINT { x: -90, y: 30 };
         let outside = POINT { x: 0, y: 0 };
         assert!(!button.mouse_event(WM_LBUTTONDOWN, outside).0);

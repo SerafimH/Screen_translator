@@ -26,7 +26,11 @@ ocr_engine = "auto"
 # Для английских шрифтов манги/манхвы в helper и auto автоматически включается
 # нормализация контраста, толщины штрихов и узких букв. Название шрифта не требуется.
 
-# Настройки OCR-помощника (RapidOCR Python):
+# Готовая сборка загружает ocr_helper.exe рядом с исполняемым файлом приложения.
+# Для другой сборки помощника укажите абсолютный путь.
+# helper_path = 'D:\Tools\ScreenTranslator\ocr_helper.exe'
+# Абсолютный python_path выбирает запуск server.py через указанный интерпретатор.
+# Относительный python_path отсчитывается от каталога установки или проекта Cargo.
 python_path = "ocr_helper/.venv/Scripts/python.exe"
 helper_timeout_ms = 5000
 helper_min_score = 0.5

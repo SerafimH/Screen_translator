@@ -1,6 +1,6 @@
 pub mod app;
-pub mod cards;
 pub mod capture;
+pub mod cards;
 pub mod ocr;
 pub mod overlay;
 pub mod translator;
@@ -45,7 +45,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("    [Alt + Q]  Quit Application");
     println!("============================================================");
 
-    let config = AppConfig::load_or_default();
+    let config = match AppConfig::load_or_default() {
+        Ok(config) => config,
+        Err(error) => {
+            eprintln!("Failed to load configuration: {error}");
+            std::process::exit(1);
+        }
+    };
     println!("  Active Engine:   {}", config.provider.display_name());
     println!("  OCR Mode:        {}", config.ocr_engine.display_name());
     println!(

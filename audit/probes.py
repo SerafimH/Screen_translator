@@ -4,6 +4,7 @@ Run `cargo test` first, then `python audit/probes.py`. Uses its compiled depende
 The probes now assert the corrected behavior. Original evidence is in results/.
 Rust source is passed to rustc on stdin; no .rs files are created or modified.
 """
+import argparse
 import json
 import os
 from pathlib import Path
@@ -150,6 +151,10 @@ mod audit_probes {
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--min-winrt-passes", type=int,
+                        help="Fail if fewer corpus images meet their WinRT quality thresholds")
+    options = parser.parse_args()
     deps = ROOT / "target/debug/deps"
     output = ROOT / "target/audit-probes.exe"
     args = ["rustc", "--edition=2024", "--test", "-", "--crate-name", "screen_translator_audit",
@@ -189,13 +194,22 @@ def main():
         from ocr_helper.benchmark import quality
         cases = {case["file"]: case for case in json.loads((ROOT / "tests/fixtures/ocr/corpus.json").read_text(encoding="utf-8"))}
         results = json.loads((ROOT / "target/audit-winrt-quality.json").read_text(encoding="utf-8"))
+        if len(results) != len(cases) or {item["file"] for item in results} != set(cases):
+            raise RuntimeError("WinRT report does not cover the expected corpus")
         for item in results:
             case = cases[item["file"]]
             item.update(quality(case["lines"], item["lines"]))
             item["pass"] = (not item.get("error") and item["cer"] <= case["max_cer"]
                             and item["wer"] <= case.get("max_wer", float("inf")) and item["missing_lines"] == 0)
         (ROOT / "target/audit-winrt-quality.json").write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
-        print(f"WinRT corpus quality gates: {sum(item['pass'] for item in results)}/{len(results)} passed")
+        passed = sum(item["pass"] for item in results)
+        print(f"WinRT corpus quality gates: {passed}/{len(results)} passed")
+        if options.min_winrt_passes is not None:
+            if not 1 <= options.min_winrt_passes <= len(cases):
+                parser.error("--min-winrt-passes must be between 1 and the corpus size")
+            if passed < options.min_winrt_passes:
+                print(f"WinRT quality gate requires at least {options.min_winrt_passes} passing images", file=sys.stderr)
+                return 1
     return result.returncode
 
 

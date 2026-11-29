@@ -1,12 +1,14 @@
 use std::ffi::c_void;
-use windows::Win32::Foundation::{COLORREF, D2DERR_RECREATE_TARGET, E_FAIL, HWND, POINT, RECT, SIZE};
+use windows::Win32::Foundation::{
+    COLORREF, D2DERR_RECREATE_TARGET, E_FAIL, HWND, POINT, RECT, SIZE,
+};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D_RECT_F, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_RENDER_TARGET_PROPERTIES,
-    D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE, D2D1_ROUNDED_RECT,
-    D2D1CreateFactory, ID2D1DCRenderTarget, ID2D1Factory, ID2D1SolidColorBrush,
+    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_FACTORY_TYPE_SINGLE_THREADED,
+    D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE,
+    D2D1_ROUNDED_RECT, D2D1CreateFactory, ID2D1DCRenderTarget, ID2D1Factory, ID2D1SolidColorBrush,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
@@ -18,7 +20,8 @@ use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
     CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC,
-    GetMonitorInfoW, HDC, HGDIOBJ, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, SelectObject,
+    GetMonitorInfoW, HDC, HGDIOBJ, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
+    SelectObject,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetSystemMetrics, SM_CXSCREEN, ULW_ALPHA, UpdateLayeredWindow,
@@ -50,7 +53,13 @@ fn card_monitor_bounds(source: ScreenRect, desktop: ScreenRect) -> ScreenRect {
     unsafe {
         // Cursor cards expand the word's width for layout. Their original
         // position, rather than that expanded rectangle, anchors the monitor.
-        let monitor = MonitorFromPoint(POINT { x: source.x, y: source.y }, MONITOR_DEFAULTTONEAREST);
+        let monitor = MonitorFromPoint(
+            POINT {
+                x: source.x,
+                y: source.y,
+            },
+            MONITOR_DEFAULTTONEAREST,
+        );
         if !GetMonitorInfoW(monitor, &mut info).as_bool() {
             return desktop;
         }
@@ -71,14 +80,19 @@ fn card_layout_width(bounds: ScreenRect, source_width: i32, button_space: f32) -
 }
 
 fn card_position(
-    bounds: ScreenRect, source: ScreenRect, card_w: f32, card_h: f32, button_space: f32,
+    bounds: ScreenRect,
+    source: ScreenRect,
+    card_w: f32,
+    card_h: f32,
+    button_space: f32,
 ) -> (f32, f32) {
-    let left = (source.x as f32 - 8.0).max(bounds.x as f32 + 4.0)
-        .min((bounds.x as f32 + bounds.width as f32 - card_w - button_space - 4.0)
-            .max(bounds.x as f32 + 4.0));
-    let top = (source.y as f32 - 8.0).max(bounds.y as f32 + 4.0)
-        .min((bounds.y as f32 + bounds.height as f32 - card_h - 4.0)
-            .max(bounds.y as f32 + 4.0));
+    let left = (source.x as f32 - 8.0).max(bounds.x as f32 + 4.0).min(
+        (bounds.x as f32 + bounds.width as f32 - card_w - button_space - 4.0)
+            .max(bounds.x as f32 + 4.0),
+    );
+    let top = (source.y as f32 - 8.0)
+        .max(bounds.y as f32 + 4.0)
+        .min((bounds.y as f32 + bounds.height as f32 - card_h - 4.0).max(bounds.y as f32 + 4.0));
     (left, top)
 }
 
@@ -131,7 +145,9 @@ struct SelectedBitmapGuard {
 impl Drop for SelectedBitmapGuard {
     fn drop(&mut self) {
         if !self.dc.is_invalid() {
-            unsafe { SelectObject(self.dc, self.previous); }
+            unsafe {
+                SelectObject(self.dc, self.previous);
+            }
         }
     }
 }
@@ -253,7 +269,10 @@ impl OverlayRenderer {
             if old_bitmap.is_invalid() {
                 return Err(windows::core::Error::from_hresult(E_FAIL));
             }
-            let mut selection_guard = SelectedBitmapGuard { dc: hdc_mem_raw, previous: old_bitmap };
+            let mut selection_guard = SelectedBitmapGuard {
+                dc: hdc_mem_raw,
+                previous: old_bitmap,
+            };
             // hdc_screen can now be released early, before Direct2D initialization.
             drop(_screen_guard);
 
@@ -456,8 +475,15 @@ impl OverlayRenderer {
 
     /// Replace size-dependent and device-dependent resources only after allocation succeeds.
     pub fn reconfigure(&mut self, bounds: ScreenRect) -> Result<()> {
-        let replacement = Self::new(bounds.x, bounds.y, bounds.width, bounds.height,
-            &self.font_family, self.font_size, self.overlay_bg_alpha)?;
+        let replacement = Self::new(
+            bounds.x,
+            bounds.y,
+            bounds.width,
+            bounds.height,
+            &self.font_family,
+            self.font_size,
+            self.overlay_bg_alpha,
+        )?;
         *self = replacement;
         Ok(())
     }
@@ -466,7 +492,12 @@ impl OverlayRenderer {
     pub fn render(&mut self, hwnd: HWND, scene: &RenderScene) -> Result<Option<ScreenRect>> {
         match self.render_once(hwnd, scene) {
             Err(error) if error.code() == D2DERR_RECREATE_TARGET => {
-                self.reconfigure(ScreenRect::new(self.origin_x, self.origin_y, self.width, self.height))?;
+                self.reconfigure(ScreenRect::new(
+                    self.origin_x,
+                    self.origin_y,
+                    self.width,
+                    self.height,
+                ))?;
                 self.render_once(hwnd, scene)
             }
             result => result,
@@ -550,16 +581,22 @@ impl OverlayRenderer {
                 }
 
                 // 3. Draw Translation Blocks as floating rounded cards with DirectWrite TextLayout
-                for (block, is_cursor_card) in scene.blocks.iter().map(|b| (b, false))
+                for (block, is_cursor_card) in scene
+                    .blocks
+                    .iter()
+                    .map(|b| (b, false))
                     .chain(scene.cursor_card.map(|b| (b, true)))
                 {
                     let show_button = is_cursor_card && scene.save_button_enabled;
                     let button_space = if show_button { 34.0 } else { 0.0 };
                     let pad = 8.0;
-                    let bounds = card_monitor_bounds(block.rect,
-                        ScreenRect::new(self.origin_x, self.origin_y, self.width, self.height))
-                        .to_local(self.origin_x, self.origin_y);
-                    let min_width = 140.0_f32.min((bounds.width as f32 - button_space - 8.0).max(1.0));
+                    let bounds = card_monitor_bounds(
+                        block.rect,
+                        ScreenRect::new(self.origin_x, self.origin_y, self.width, self.height),
+                    )
+                    .to_local(self.origin_x, self.origin_y);
+                    let min_width =
+                        140.0_f32.min((bounds.width as f32 - button_space - 8.0).max(1.0));
                     let target_layout_w = card_layout_width(bounds, block.rect.width, button_space);
                     let max_layout_h = (bounds.height as f32 - 40.0).max(1.0);
 
@@ -580,8 +617,13 @@ impl OverlayRenderer {
                     // exceeds the layout. Bound the plate and clip its text.
                     let card_h = (metrics.height.min(max_layout_h) + pad * 2.0).max(30.0);
 
-                    let (left, top) = card_position(bounds,
-                        block.rect.to_local(self.origin_x, self.origin_y), card_w, card_h, button_space);
+                    let (left, top) = card_position(
+                        bounds,
+                        block.rect.to_local(self.origin_x, self.origin_y),
+                        card_w,
+                        card_h,
+                        button_space,
+                    );
                     let right = left + card_w;
                     let bottom = top + card_h;
 
@@ -628,22 +670,37 @@ impl OverlayRenderer {
                             right: right + 34.0,
                             bottom: top + 28.0,
                         };
-                        let rounded = D2D1_ROUNDED_RECT { rect: button, radiusX: 5.0, radiusY: 5.0 };
-                        self.dc_rt.FillRoundedRectangle(&rounded, &self.brush_card_bg);
-                        self.dc_rt.DrawRoundedRectangle(&rounded, &self.brush_card_border, 1.2, None);
+                        let rounded = D2D1_ROUNDED_RECT {
+                            rect: button,
+                            radiusX: 5.0,
+                            radiusY: 5.0,
+                        };
+                        self.dc_rt
+                            .FillRoundedRectangle(&rounded, &self.brush_card_bg);
+                        self.dc_rt.DrawRoundedRectangle(
+                            &rounded,
+                            &self.brush_card_border,
+                            1.2,
+                            None,
+                        );
                         let label_rect = D2D_RECT_F {
                             left: button.left + 8.0,
                             top: button.top + 4.0,
                             ..button
                         };
                         self.dc_rt.DrawText(
-                            &['+' as u16], &self.text_format_hud, &label_rect,
-                            &self.brush_text, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL,
+                            &['+' as u16],
+                            &self.text_format_hud,
+                            &label_rect,
+                            &self.brush_text,
+                            D2D1_DRAW_TEXT_OPTIONS_NONE,
+                            DWRITE_MEASURING_MODE_NATURAL,
                         );
                         save_button = Some(ScreenRect::new(
                             self.origin_x + button.left.floor() as i32,
                             self.origin_y + button.top.floor() as i32,
-                            28, 28,
+                            28,
+                            28,
                         ));
                     }
                 }
@@ -754,7 +811,11 @@ impl OverlayRenderer {
                 AppMode::Normal => {
                     format!(
                         " ScreenTranslator | {}{} | [{} | {}] | Alt+T: Перевод | Alt+S: Выделение | Alt+A: {} | Alt+P: Движок | Alt+O: OCR | Alt+C: Скрыть | Alt+Q: Выход",
-                        loading_prefix, status_str, scene.provider_name, scene.ocr_engine_name, auto_str
+                        loading_prefix,
+                        status_str,
+                        scene.provider_name,
+                        scene.ocr_engine_name,
+                        auto_str
                     )
                 }
             };
@@ -807,7 +868,8 @@ mod tests {
     fn monitor_selection_does_not_follow_the_expanded_card_width() {
         use windows::Win32::Graphics::Gdi::MonitorFromPoint;
         let mut info = MONITORINFO {
-            cbSize: core::mem::size_of::<MONITORINFO>() as u32, ..Default::default()
+            cbSize: core::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
         };
         unsafe {
             let monitor = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTONEAREST);
@@ -815,18 +877,42 @@ mod tests {
         }
         let desktop = ScreenRect::new(-32768, -32768, 65536, 65536);
         let source = ScreenRect::new(info.rcMonitor.right - 20, info.rcMonitor.top + 20, 20, 20);
-        let expected = ScreenRect::new(info.rcMonitor.left, info.rcMonitor.top,
-            info.rcMonitor.right - info.rcMonitor.left, info.rcMonitor.bottom - info.rcMonitor.top);
+        let expected = ScreenRect::new(
+            info.rcMonitor.left,
+            info.rcMonitor.top,
+            info.rcMonitor.right - info.rcMonitor.left,
+            info.rcMonitor.bottom - info.rcMonitor.top,
+        );
         for width in [20, 420, 10000] {
-            assert_eq!(card_monitor_bounds(ScreenRect { width, ..source }, desktop), expected);
+            assert_eq!(
+                card_monitor_bounds(ScreenRect { width, ..source }, desktop),
+                expected
+            );
         }
     }
 
     #[test]
     fn long_card_uses_real_text_metrics_and_clips_pixels_to_available_height() {
-        use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WS_EX_LAYERED, WS_POPUP};
-        let hwnd = unsafe { CreateWindowExW(WS_EX_LAYERED, w!("STATIC"), w!("Long card test"),
-            WS_POPUP, 0, 0, 640, 240, None, None, None, None).unwrap() };
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, WS_EX_LAYERED, WS_POPUP,
+        };
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WS_EX_LAYERED,
+                w!("STATIC"),
+                w!("Long card test"),
+                WS_POPUP,
+                0,
+                0,
+                640,
+                240,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap()
+        };
         let mut renderer = OverlayRenderer::new(0, 0, 640, 240, "Segoe UI", 18.0, 0.9).unwrap();
         let card = TranslationBlock {
             original_text: "paragraph".into(),
@@ -836,32 +922,69 @@ mod tests {
         let text = card.translated_text.encode_utf16().collect::<Vec<_>>();
         let mut metrics = DWRITE_TEXT_METRICS::default();
         unsafe {
-            let layout = renderer.dwrite_factory.CreateTextLayout(&text, &renderer.text_format_card, 420.0, 200.0).unwrap();
+            let layout = renderer
+                .dwrite_factory
+                .CreateTextLayout(&text, &renderer.text_format_card, 420.0, 200.0)
+                .unwrap();
             layout.GetMetrics(&mut metrics).unwrap();
         }
-        assert!(metrics.height > 240.0, "exercise DirectWrite overflow, not a short card");
+        assert!(
+            metrics.height > 240.0,
+            "exercise DirectWrite overflow, not a short card"
+        );
         let scene = RenderScene {
-            blocks: &[], cursor_card: Some(&card), save_button_enabled: true,
-            active_roi: None, auto_mode: false, provider_name: "Google", ocr_engine_name: "WinRT",
-            mode: AppMode::Normal, selection_rect: None, status_msg: None, is_loading: false,
+            blocks: &[],
+            cursor_card: Some(&card),
+            save_button_enabled: true,
+            active_roi: None,
+            auto_mode: false,
+            provider_name: "Google",
+            ocr_engine_name: "WinRT",
+            mode: AppMode::Normal,
+            selection_rect: None,
+            status_msg: None,
+            is_loading: false,
         };
         let result = renderer.render(hwnd, &scene);
-        unsafe { DestroyWindow(hwnd).unwrap(); }
+        unsafe {
+            DestroyWindow(hwnd).unwrap();
+        }
         let button = result.unwrap().unwrap();
         assert!(button.y >= 4 && button.y + button.height <= 236);
-        let pixels = unsafe { std::slice::from_raw_parts(renderer._bits_ptr.cast::<u8>(), 640 * 240 * 4) };
-        assert!(pixels.chunks_exact(4).skip(237 * 640).all(|pixel| pixel[3] == 0),
+        let pixels =
+            unsafe { std::slice::from_raw_parts(renderer._bits_ptr.cast::<u8>(), 640 * 240 * 4) };
+        assert!(
+            pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .skip(237 * 640)
+                .all(|pixel| pixel[3] == 0),
             "card background and text must leave the bottom margin transparent; first pixel: {:?}",
-            pixels.chunks_exact(4).enumerate().skip(237 * 640).find(|(_, pixel)| pixel[3] != 0)
-                .map(|(index, pixel)| (index % 640, index / 640, pixel)));
+            pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .enumerate()
+                .skip(237 * 640)
+                .find(|(_, pixel)| pixel[3] != 0)
+                .map(|(index, pixel)| (index % 640, index / 640, pixel))
+        );
     }
 
     #[test]
     fn cards_fit_their_monitor_in_an_uneven_virtual_desktop() {
         // The right monitor extends below the primary; that gap cannot hold a card.
-        for monitor in [ScreenRect::new(0, 0, 1920, 1080), ScreenRect::new(-1280, -200, 1280, 1024)] {
-            let source = ScreenRect::new(monitor.x + monitor.width - 30,
-                monitor.y + monitor.height - 10, 4000, 20);
+        for monitor in [
+            ScreenRect::new(0, 0, 1920, 1080),
+            ScreenRect::new(-1280, -200, 1280, 1024),
+        ] {
+            let source = ScreenRect::new(
+                monitor.x + monitor.width - 30,
+                monitor.y + monitor.height - 10,
+                4000,
+                20,
+            );
             let button_space = 34.0;
             let layout_w = card_layout_width(monitor, source.width, button_space);
             let card_w = layout_w + 16.0;
@@ -887,7 +1010,10 @@ mod tests {
             let mut bitmap_guard = BitmapGuard(bitmap.into());
             let previous = SelectObject(memory, bitmap_guard.0);
             {
-                let _selection_guard = SelectedBitmapGuard { dc: memory, previous };
+                let _selection_guard = SelectedBitmapGuard {
+                    dc: memory,
+                    previous,
+                };
                 assert_eq!(GetCurrentObject(memory, OBJ_BITMAP), bitmap_guard.0);
                 // Leaving this scope models an early return during Direct2D initialization.
             }
@@ -898,25 +1024,66 @@ mod tests {
 
     #[test]
     fn renderer_reconfigures_geometry_and_recovers_a_lost_target() {
-        use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WS_EX_LAYERED, WS_POPUP};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, WS_EX_LAYERED, WS_POPUP,
+        };
         let hwnd = unsafe {
-            CreateWindowExW(WS_EX_LAYERED, w!("STATIC"), w!("Renderer recovery test"),
-                WS_POPUP, 0, 0, 200, 150, None, None, None, None).unwrap()
+            CreateWindowExW(
+                WS_EX_LAYERED,
+                w!("STATIC"),
+                w!("Renderer recovery test"),
+                WS_POPUP,
+                0,
+                0,
+                200,
+                150,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap()
         };
         let mut renderer = OverlayRenderer::new(0, 0, 200, 150, "Segoe UI", 18.0, 0.8).unwrap();
         let old_bitmap = renderer.hbitmap;
-        renderer.reconfigure(ScreenRect::new(-400, -200, 640, 480)).unwrap();
+        renderer
+            .reconfigure(ScreenRect::new(-400, -200, 640, 480))
+            .unwrap();
         assert_ne!(renderer.hbitmap, old_bitmap);
-        assert_eq!((renderer.origin_x, renderer.origin_y, renderer.width, renderer.height), (-400, -200, 640, 480));
-        assert_eq!((renderer.font_family.as_str(), renderer.font_size, renderer.overlay_bg_alpha), ("Segoe UI", 18.0, 0.8));
+        assert_eq!(
+            (
+                renderer.origin_x,
+                renderer.origin_y,
+                renderer.width,
+                renderer.height
+            ),
+            (-400, -200, 640, 480)
+        );
+        assert_eq!(
+            (
+                renderer.font_family.as_str(),
+                renderer.font_size,
+                renderer.overlay_bg_alpha
+            ),
+            ("Segoe UI", 18.0, 0.8)
+        );
         let card = TranslationBlock {
-            original_text: "word".to_string(), translated_text: "translation".to_string(),
+            original_text: "word".to_string(),
+            translated_text: "translation".to_string(),
             rect: ScreenRect::new(100, 220, 420, 20),
         };
         let scene = RenderScene {
-            blocks: &[], cursor_card: Some(&card), save_button_enabled: true,
-            active_roi: None, auto_mode: false, provider_name: "Google", ocr_engine_name: "WinRT",
-            mode: AppMode::Normal, selection_rect: None, status_msg: None, is_loading: false,
+            blocks: &[],
+            cursor_card: Some(&card),
+            save_button_enabled: true,
+            active_roi: None,
+            auto_mode: false,
+            provider_name: "Google",
+            ocr_engine_name: "WinRT",
+            mode: AppMode::Normal,
+            selection_rect: None,
+            status_msg: None,
+            is_loading: false,
         };
         let before_loss = renderer.hbitmap;
         renderer.next_render_error = Some(D2DERR_RECREATE_TARGET);
@@ -928,7 +1095,9 @@ mod tests {
         assert_eq!(renderer.render(hwnd, &scene).unwrap_err().code(), E_FAIL);
         assert!(renderer.reconfigure(ScreenRect::new(0, 0, 0, 100)).is_err());
         assert_eq!((renderer.width, renderer.height), (640, 480));
-        unsafe { DestroyWindow(hwnd).unwrap(); }
+        unsafe {
+            DestroyWindow(hwnd).unwrap();
+        }
     }
 
     #[test]
@@ -979,21 +1148,46 @@ mod tests {
             CreateWindowExW, DestroyWindow, WS_EX_LAYERED, WS_POPUP,
         };
         let hwnd = unsafe {
-            CreateWindowExW(WS_EX_LAYERED, w!("STATIC"), w!("Flashcard render test"),
-                WS_POPUP, -800, -200, 800, 600, None, None, None, None).unwrap()
+            CreateWindowExW(
+                WS_EX_LAYERED,
+                w!("STATIC"),
+                w!("Flashcard render test"),
+                WS_POPUP,
+                -800,
+                -200,
+                800,
+                600,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap()
         };
-        let mut renderer = OverlayRenderer::new(-800, -200, 800, 600, "Segoe UI", 16.0, 0.92).unwrap();
+        let mut renderer =
+            OverlayRenderer::new(-800, -200, 800, 600, "Segoe UI", 16.0, 0.92).unwrap();
         let card = TranslationBlock {
             original_text: "word (context)".to_string(),
             translated_text: "Word translation\nContext sentence and translation".to_string(),
             rect: ScreenRect::new(-40, 380, 420, 30),
         };
         let mut scene = RenderScene {
-            blocks: &[], cursor_card: Some(&card), save_button_enabled: true,
-            active_roi: None, auto_mode: false, provider_name: "Google", ocr_engine_name: "WinRT",
-            mode: AppMode::Normal, selection_rect: None, status_msg: None, is_loading: false,
+            blocks: &[],
+            cursor_card: Some(&card),
+            save_button_enabled: true,
+            active_roi: None,
+            auto_mode: false,
+            provider_name: "Google",
+            ocr_engine_name: "WinRT",
+            mode: AppMode::Normal,
+            selection_rect: None,
+            status_msg: None,
+            is_loading: false,
         };
-        let button = renderer.render(hwnd, &scene).unwrap().expect("Cursor card must have a save button");
+        let button = renderer
+            .render(hwnd, &scene)
+            .unwrap()
+            .expect("Cursor card must have a save button");
         assert_eq!((button.width, button.height), (28, 28));
         assert!(button.x >= -800 && button.x + button.width <= 0);
         assert!(button.y >= -200 && button.y + button.height <= 400);
@@ -1005,6 +1199,8 @@ mod tests {
         scene.mode = AppMode::Normal;
         scene.cursor_card = None;
         assert!(renderer.render(hwnd, &scene).unwrap().is_none());
-        unsafe { DestroyWindow(hwnd).unwrap(); }
+        unsafe {
+            DestroyWindow(hwnd).unwrap();
+        }
     }
 }

@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::fs;
-use std::path::PathBuf;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use tracing::{info, warn};
 
 /// Computes standard Rec. 601 luma (Y) from 8-bit BGR color components.
@@ -138,6 +139,7 @@ pub struct TextUnderCursor {
 /// - candidate line is valid if vertical gap <= 0.8 * h and horizontal overlap >= 30% of the narrower width;
 /// - among matching candidates, picks the closest by center;
 /// - up to 6 lines in each direction.
+///
 /// Returns indices of lines sorted top-to-bottom.
 pub fn collect_context_lines(lines: &[RecognizedLine], selected_idx: usize) -> Vec<usize> {
     if selected_idx >= lines.len() {
@@ -288,27 +290,71 @@ pub fn extract_word_token(token: &str) -> &str {
 /// Validates the unmodified OCR token before removing ordinary surrounding punctuation.
 /// Symbols suggesting a damaged reading must not disappear into a plausible word.
 pub fn cursor_word_token(raw: &str) -> Option<&str> {
-    let boundary = |c: char| matches!(c,
-        '.' | ',' | '!' | '?' | ':' | ';' | '…' | '"' | '\'' | 'ʼ'
-        | '‘' | '’' | '“' | '”' | '«' | '»' | '(' | ')' | '[' | ']' | '{' | '}'
-        | '—' | '–' | '。' | '、' | '！' | '？' | '，' | '：' | '；'
-        | '「' | '」' | '『' | '』' | '（' | '）');
+    let boundary = |c: char| {
+        matches!(
+            c,
+            '.' | ','
+                | '!'
+                | '?'
+                | ':'
+                | ';'
+                | '…'
+                | '"'
+                | '\''
+                | 'ʼ'
+                | '‘'
+                | '’'
+                | '“'
+                | '”'
+                | '«'
+                | '»'
+                | '('
+                | ')'
+                | '['
+                | ']'
+                | '{'
+                | '}'
+                | '—'
+                | '–'
+                | '。'
+                | '、'
+                | '！'
+                | '？'
+                | '，'
+                | '：'
+                | '；'
+                | '「'
+                | '」'
+                | '『'
+                | '』'
+                | '（'
+                | '）'
+        )
+    };
     let raw = raw.trim();
-    if raw.is_empty() || raw.chars().any(|c| !c.is_alphabetic()
-        && !matches!(c, '-' | '‐' | '‑') && !boundary(c)) {
+    if raw.is_empty()
+        || raw
+            .chars()
+            .any(|c| !c.is_alphabetic() && !matches!(c, '-' | '‐' | '‑') && !boundary(c))
+    {
         return None;
     }
     let token = raw.trim_matches(boundary);
     let letters: Vec<char> = token.chars().collect();
     let letter = |c: char| c.is_alphabetic() && c != 'ʼ';
-    if !letters.first().is_some_and(|&c| letter(c))
-        || !letters.last().is_some_and(|&c| letter(c)) {
+    if !letters.first().is_some_and(|&c| letter(c)) || !letters.last().is_some_and(|&c| letter(c)) {
         return None;
     }
     for (i, &c) in letters.iter().enumerate() {
-        if letter(c) { continue; }
-        if !matches!(c, '-' | '‐' | '‑' | '\'' | '’' | '‘' | 'ʼ') || i == 0 || i + 1 == letters.len()
-            || !letter(letters[i - 1]) || !letter(letters[i + 1]) {
+        if letter(c) {
+            continue;
+        }
+        if !matches!(c, '-' | '‐' | '‑' | '\'' | '’' | '‘' | 'ʼ')
+            || i == 0
+            || i + 1 == letters.len()
+            || !letter(letters[i - 1])
+            || !letter(letters[i + 1])
+        {
             return None;
         }
     }
@@ -317,25 +363,40 @@ pub fn cursor_word_token(raw: &str) -> Option<&str> {
 
 /// Compare typographic variants without rewriting the observed/displayed spelling.
 pub fn cursor_word_spelling(raw: &str) -> Option<String> {
-    Some(cursor_word_token(raw)?.chars().map(|ch| match ch {
-        '’' | '‘' | 'ʼ' => '\'',
-        '‐' | '‑' => '-',
-        other => other,
-    }).collect())
+    Some(
+        cursor_word_token(raw)?
+            .chars()
+            .map(|ch| match ch {
+                '’' | '‘' | 'ʼ' => '\'',
+                '‐' | '‑' => '-',
+                other => other,
+            })
+            .collect(),
+    )
 }
 
 pub fn cursor_word_key(raw: &str) -> Option<String> {
-    cursor_word_spelling(raw).or_else(|| cursor_lookup_token(raw).map(|word|
-        word.replace(['’', '‘', 'ʼ'], "'"))).map(|word| word.to_lowercase())
+    cursor_word_spelling(raw)
+        .or_else(|| cursor_lookup_token(raw).map(|word| word.replace(['’', '‘', 'ʼ'], "'")))
+        .map(|word| word.to_lowercase())
 }
 
 /// Numeric labels may select their paragraph even though they are not dictionary words.
 pub fn cursor_lookup_token(raw: &str) -> Option<&str> {
-    let token = raw.trim().trim_matches(|ch: char| matches!(ch, '.' | ',' | '!' | '?' | ':' | ';' | '(' | ')' | '"'));
-    let digits = token.strip_suffix("'s").or_else(|| token.strip_suffix("'S"))
-        .or_else(|| token.strip_suffix("’s")).or_else(|| token.strip_suffix("’S")).unwrap_or(token);
-    if !digits.is_empty() && digits.chars().all(|ch| ch.is_ascii_digit()) { Some(token) }
-    else { cursor_word_token(raw) }
+    let token = raw
+        .trim()
+        .trim_matches(|ch: char| matches!(ch, '.' | ',' | '!' | '?' | ':' | ';' | '(' | ')' | '"'));
+    let digits = token
+        .strip_suffix("'s")
+        .or_else(|| token.strip_suffix("'S"))
+        .or_else(|| token.strip_suffix("’s"))
+        .or_else(|| token.strip_suffix("’S"))
+        .unwrap_or(token);
+    if !digits.is_empty() && digits.chars().all(|ch| ch.is_ascii_digit()) {
+        Some(token)
+    } else {
+        cursor_word_token(raw)
+    }
 }
 
 /// Keeps only the observed token; nearby line text cannot expand a short reading.
@@ -353,7 +414,9 @@ pub fn find_text_under_cursor(blocks: &[OcrBlock], px: i32, py: i32) -> Option<T
         for (line_idx, line) in block.lines.iter().enumerate() {
             for (word_idx, word) in line.words.iter().enumerate() {
                 let r = word.rect;
-                if r.is_empty() { continue; }
+                if r.is_empty() {
+                    continue;
+                }
                 let x = px as i64;
                 let y = py as i64;
                 let right = r.x as i64 + r.width as i64 - 1;
@@ -361,11 +424,15 @@ pub fn find_text_under_cursor(blocks: &[OcrBlock], px: i32, py: i32) -> Option<T
                 let dx = (r.x as i64 - x).max(x - right).max(0);
                 let dy = (r.y as i64 - y).max(y - bottom).max(0);
                 // Reject distant coordinates before squaring to avoid overflow.
-                if dx > 2 || dy > 2 || dx * dx + dy * dy > 4 { continue; }
-                let score = (dx * dx + dy * dy,
+                if dx > 2 || dy > 2 || dx * dx + dy * dy > 4 {
+                    continue;
+                }
+                let score = (
+                    dx * dx + dy * dy,
                     (2 * r.y as i64 + r.height as i64 - 2 * y).abs(),
                     (2 * r.x as i64 + r.width as i64 - 2 * x).abs(),
-                    word.is_estimated);
+                    word.is_estimated,
+                );
                 match best {
                     Some((_, _, _, current)) if score < current => {
                         best = Some((block_idx, line_idx, word_idx, score));
@@ -373,10 +440,11 @@ pub fn find_text_under_cursor(blocks: &[OcrBlock], px: i32, py: i32) -> Option<T
                     }
                     Some((bi, li, wi, current)) if score == current => {
                         let other = &blocks[bi].lines[li].words[wi];
-                        let same_token = match (cursor_word_key(&other.text), cursor_word_key(&word.text)) {
-                            (Some(left), Some(right)) => left == right,
-                            _ => other.text.trim().eq_ignore_ascii_case(word.text.trim()),
-                        };
+                        let same_token =
+                            match (cursor_word_key(&other.text), cursor_word_key(&word.text)) {
+                                (Some(left), Some(right)) => left == right,
+                                _ => other.text.trim().eq_ignore_ascii_case(word.text.trim()),
+                            };
                         if !same_token {
                             ambiguous = true;
                         }
@@ -387,7 +455,9 @@ pub fn find_text_under_cursor(blocks: &[OcrBlock], px: i32, py: i32) -> Option<T
             }
         }
     }
-    if ambiguous { return None; }
+    if ambiguous {
+        return None;
+    }
     let (block_idx, line_idx, word_idx, _) = best?;
     let block = &blocks[block_idx];
     let line = &block.lines[line_idx];
@@ -395,7 +465,9 @@ pub fn find_text_under_cursor(blocks: &[OcrBlock], px: i32, py: i32) -> Option<T
     // Paragraph grouping already resolved spacing, hyphenation, and boundaries.
     // Re-selecting neighbouring lines here can drop negations or split a word.
     let sentence_text = block.text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if sentence_text.is_empty() { return None; }
+    if sentence_text.is_empty() {
+        return None;
+    }
     let sentence_rect = block.rect;
     Some(TextUnderCursor {
         raw_word: Some(word.text.clone()),
@@ -561,6 +633,7 @@ pub struct AppConfig {
     pub provider: TranslationProvider,
     pub ocr_engine: OcrMode,
     pub python_path: String,
+    pub helper_path: Option<String>,
     pub helper_timeout_ms: u64,
     pub helper_min_score: f32,
     pub ocr_lang: String,
@@ -593,6 +666,7 @@ struct AppConfigRaw {
     pub provider: TranslationProvider,
     pub ocr_engine: OcrMode,
     pub python_path: String,
+    pub helper_path: Option<String>,
     pub helper_timeout_ms: u64,
     pub helper_min_score: f32,
     pub ocr_lang: String,
@@ -622,6 +696,7 @@ impl Default for AppConfigRaw {
             provider: def.provider,
             ocr_engine: def.ocr_engine,
             python_path: def.python_path,
+            helper_path: def.helper_path,
             helper_timeout_ms: def.helper_timeout_ms,
             helper_min_score: def.helper_min_score,
             ocr_lang: def.ocr_lang,
@@ -681,6 +756,7 @@ impl From<AppConfigRaw> for AppConfig {
             provider: raw.provider,
             ocr_engine: raw.ocr_engine,
             python_path: raw.python_path,
+            helper_path: raw.helper_path,
             helper_timeout_ms: raw.helper_timeout_ms,
             helper_min_score: raw.helper_min_score,
             ocr_lang: raw.ocr_lang,
@@ -698,7 +774,8 @@ impl From<AppConfigRaw> for AppConfig {
             font_size: raw.font_size,
             font_family: raw.font_family,
             overlay_bg_alpha: raw.overlay_bg_alpha,
-            dump_ocr: raw.dump_ocr
+            dump_ocr: raw
+                .dump_ocr
                 .or_else(|| raw.debug.and_then(|d| d.dump_ocr))
                 .unwrap_or(false)
                 || std::env::var("SCREEN_TRANSLATOR_DUMP_OCR")
@@ -738,6 +815,7 @@ impl Default for AppConfig {
             provider: TranslationProvider::Google,
             ocr_engine: OcrMode::WinRt,
             python_path: "ocr_helper/.venv/Scripts/python.exe".to_string(),
+            helper_path: None,
             helper_timeout_ms: 5000,
             helper_min_score: 0.5,
             ocr_lang: "en".to_string(),
@@ -766,6 +844,7 @@ impl fmt::Debug for AppConfig {
             .field("provider", &self.provider)
             .field("ocr_engine", &self.ocr_engine)
             .field("python_path", &self.python_path)
+            .field("helper_path", &self.helper_path)
             .field("helper_timeout_ms", &self.helper_timeout_ms)
             .field("helper_min_score", &self.helper_min_score)
             .field("ocr_lang", &self.ocr_lang)
@@ -797,51 +876,77 @@ impl fmt::Debug for AppConfig {
     }
 }
 
+/// Returns the executable directory and the directory for application data.
+pub(crate) fn application_dirs() -> Result<(PathBuf, PathBuf), String> {
+    let executable = std::env::current_exe()
+        .and_then(|path| path.canonicalize())
+        .map_err(|error| format!("Cannot resolve the application executable: {error}"))?;
+    let exe_dir = executable
+        .parent()
+        .ok_or("The executable has no parent directory")?;
+    let source_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let source_dir = source_dir
+        .canonicalize()
+        .unwrap_or_else(|_| source_dir.to_owned());
+    Ok((
+        exe_dir.to_owned(),
+        application_dir_for(exe_dir, &source_dir).to_owned(),
+    ))
+}
+
+fn application_dir_for<'a>(exe_dir: &'a Path, source_dir: &'a Path) -> &'a Path {
+    let target = source_dir.join("target");
+    for profile in ["debug", "release"] {
+        let profile_dir = target.join(profile);
+        if exe_dir == profile_dir || exe_dir == profile_dir.join("deps") {
+            return source_dir;
+        }
+    }
+    exe_dir
+}
+
 impl AppConfig {
-    /// Loads configuration from `config.toml`, falling back to defaults for missing fields or files.
-    pub fn load_or_default() -> Self {
-        let mut target_dir = PathBuf::from(".");
-        let mut candidates = vec![
-            PathBuf::from("config.toml"),
-            PathBuf::from("../config.toml"),
-        ];
-        if let Ok(exe) = std::env::current_exe()
-            && let Some(exe_dir) = exe.parent()
-        {
-            target_dir = exe_dir.to_path_buf();
-            candidates.push(exe_dir.join("config.toml"));
-            if let Some(parent) = exe_dir.parent() {
-                candidates.push(parent.join("config.toml"));
-            }
-        }
-        for path in &candidates {
-            if path.exists()
-                && let Ok(content) = fs::read_to_string(path)
-            {
-                return Self::from_toml_str(&content);
-            }
-        }
-        let def = Self::default();
-        if let Ok(toml_str) = toml::to_string_pretty(&def) {
-            let write_path = target_dir.join("config.toml");
-            if let Err(e) = fs::write(&write_path, toml_str) {
-                warn!("Failed to create default {}: {e}", write_path.display());
-            } else {
-                info!("Created default {}", write_path.display());
-            }
-        }
-        def
+    /// Uses the installation directory, or the source directory for local Cargo builds.
+    pub fn load_or_default() -> Result<Self, String> {
+        let (_, directory) = application_dirs()?;
+        Self::load_at(&directory.join("config.toml"))
     }
 
-    /// Parses a TOML string into `AppConfig`, falling back to defaults on parse error.
-    pub fn from_toml_str(content: &str) -> Self {
-        match toml::from_str::<AppConfigRaw>(content) {
-            Ok(raw) => Self::from(raw),
-            Err(e) => {
-                warn!("{}", safe_config_parse_error(content, &e));
-                Self::default()
-            }
+    fn load_at(path: &Path) -> Result<Self, String> {
+        let read_error = |error| format!("Cannot read {}: {error}", path.display());
+        let parse = |text: &str| {
+            Self::from_toml_str(text).map_err(|error| format!("{}: {error}", path.display()))
+        };
+        match fs::read_to_string(path) {
+            Ok(text) => return parse(&text),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(read_error(error)),
         }
+
+        let def = Self::default();
+        let text = toml::to_string_pretty(&def).map_err(|error| error.to_string())?;
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+        {
+            Ok(mut file) => {
+                file.write_all(text.as_bytes())
+                    .map_err(|error| format!("Cannot write {}: {error}", path.display()))?;
+                info!("Created default {}", path.display());
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                return parse(&fs::read_to_string(path).map_err(read_error)?);
+            }
+            Err(error) => return Err(format!("Cannot create {}: {error}", path.display())),
+        }
+        Ok(def)
+    }
+
+    pub fn from_toml_str(content: &str) -> Result<Self, String> {
+        toml::from_str::<AppConfigRaw>(content)
+            .map(Self::from)
+            .map_err(|error| safe_config_parse_error(content, &error))
     }
 }
 
@@ -850,8 +955,11 @@ fn safe_config_parse_error(content: &str, error: &toml::de::Error) -> String {
     let offset = error.span().map_or(0, |span| span.start).min(content.len());
     let prefix = &content.as_bytes()[..offset];
     let line = prefix.iter().filter(|&&b| b == b'\n').count() + 1;
-    let column = prefix.iter().rposition(|&b| b == b'\n').map_or(offset + 1, |i| offset - i);
-    format!("Invalid config TOML at line {line}, byte column {column}; falling back to defaults")
+    let column = prefix
+        .iter()
+        .rposition(|&b| b == b'\n')
+        .map_or(offset + 1, |i| offset - i);
+    format!("Invalid config TOML at line {line}, byte column {column}")
 }
 
 #[cfg(test)]
@@ -866,12 +974,23 @@ mod tests {
             ("D-", "Did he find out?!", 4, "D-Did he find out?!"),
             ("adven\u{00ad}", "ture", 4, "adventure"),
         ] {
-            let lines = [(first, 100), (second, 120 + gap)].into_iter().map(|(text, y)| {
-                let rect = ScreenRect::new(-300, y, 240, 20);
-                RecognizedLine { text: text.into(), rect, confidence: Some(0.99),
-                    words: vec![RecognizedWord { text: text.split_whitespace().next().unwrap().into(),
-                        rect, confidence: Some(0.99), is_estimated: false }] }
-            }).collect();
+            let lines = [(first, 100), (second, 120 + gap)]
+                .into_iter()
+                .map(|(text, y)| {
+                    let rect = ScreenRect::new(-300, y, 240, 20);
+                    RecognizedLine {
+                        text: text.into(),
+                        rect,
+                        confidence: Some(0.99),
+                        words: vec![RecognizedWord {
+                            text: text.split_whitespace().next().unwrap().into(),
+                            rect,
+                            confidence: Some(0.99),
+                            is_estimated: false,
+                        }],
+                    }
+                })
+                .collect();
             let blocks = crate::ocr::cluster_lines_into_blocks(lines, None);
             assert_eq!(blocks.len(), 1);
             assert_eq!(blocks[0].text, expected);
@@ -890,12 +1009,46 @@ mod tests {
             "font_size = \"sk-audit-dummy-secret\"",
             "gemini_api_key = [\"audit-secret\"]",
         ] {
-            let error = toml::from_str::<AppConfigRaw>(content).err().expect("invalid config");
+            let error = toml::from_str::<AppConfigRaw>(content)
+                .err()
+                .expect("invalid config");
             let message = safe_config_parse_error(content, &error);
             assert!(message.contains("line 1"));
             assert!(!message.contains("secret"));
             assert!(!message.contains("api_key"));
         }
+    }
+
+    #[test]
+    fn invalid_config_cannot_select_a_default_provider() {
+        let dir =
+            std::env::temp_dir().join(format!("screen-translator-config-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let config = dir.join("config.toml");
+        let contents = "provider = 'openai_compatible'\nopenai_base_url = 'http://localhost:9999'\nfont_size = '16'";
+        fs::write(&config, contents).unwrap();
+        let error = AppConfig::load_at(&config).unwrap_err();
+        assert!(error.contains("config.toml"));
+        assert!(error.contains("line 3"));
+        assert_eq!(fs::read_to_string(&config).unwrap(), contents);
+        fs::remove_file(&config).unwrap();
+        assert_eq!(
+            AppConfig::load_at(&config).unwrap().provider,
+            TranslationProvider::Google
+        );
+        assert!(config.is_file());
+        fs::remove_file(&config).unwrap();
+        fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
+    fn cargo_builds_use_the_source_dir_and_installed_builds_use_their_own_dir() {
+        let source = Path::new("sources");
+        for path in ["target/debug", "target/release", "target/debug/deps"] {
+            assert_eq!(application_dir_for(&source.join(path), source), source);
+        }
+        let install = Path::new("installation").join("target/release");
+        assert_eq!(application_dir_for(&install, source), install);
     }
 
     #[test]
@@ -992,21 +1145,16 @@ mod tests {
     fn test_med_01_auto_mode_interval_bounds() {
         // config with 0 yields 100
         let toml_zero = "auto_mode_interval_ms = 0\n";
-        let cfg_zero = AppConfig::from_toml_str(toml_zero);
+        let cfg_zero = AppConfig::from_toml_str(toml_zero).unwrap();
         assert_eq!(cfg_zero.auto_mode_interval_ms, 100);
 
-        // empty, negative, and garbage values do not panic and keep valid default >= 100
-        let toml_empty = "auto_mode_interval_ms = \n";
-        let cfg_empty = AppConfig::from_toml_str(toml_empty);
-        assert!(cfg_empty.auto_mode_interval_ms >= 100);
-
-        let toml_neg = "auto_mode_interval_ms = -50\n";
-        let cfg_neg = AppConfig::from_toml_str(toml_neg);
-        assert!(cfg_neg.auto_mode_interval_ms >= 100);
-
-        let toml_garbage = "auto_mode_interval_ms = not_a_number\n";
-        let cfg_garbage = AppConfig::from_toml_str(toml_garbage);
-        assert!(cfg_garbage.auto_mode_interval_ms >= 100);
+        for invalid in [
+            "auto_mode_interval_ms = \n",
+            "auto_mode_interval_ms = -50\n",
+            "auto_mode_interval_ms = not_a_number\n",
+        ] {
+            assert!(AppConfig::from_toml_str(invalid).is_err());
+        }
     }
 
     #[test]
@@ -1025,7 +1173,7 @@ mod tests {
             helper_min_score = 0.65
             ocr_lang = "en"
         "#;
-        let cfg = AppConfig::from_toml_str(toml);
+        let cfg = AppConfig::from_toml_str(toml).unwrap();
         assert_eq!(cfg.ocr_engine, OcrMode::Helper);
         assert_eq!(cfg.python_path, "custom/python.exe");
         assert_eq!(cfg.helper_timeout_ms, 8000);
@@ -1059,37 +1207,42 @@ mod tests {
     #[test]
     fn test_toml_vision_fallback_combinations_and_order_independence() {
         // 1. Only vision_fallback = true
-        let cfg = AppConfig::from_toml_str("vision_fallback = true\n");
+        let cfg = AppConfig::from_toml_str("vision_fallback = true\n").unwrap();
         assert!(cfg.vision_fallback);
 
         // 2. Only legacy use_vision_ocr = true
-        let cfg = AppConfig::from_toml_str("use_vision_ocr = true\n");
+        let cfg = AppConfig::from_toml_str("use_vision_ocr = true\n").unwrap();
         assert!(cfg.vision_fallback);
 
         // 3. Both identical (true)
-        let cfg = AppConfig::from_toml_str("vision_fallback = true\nuse_vision_ocr = true\n");
+        let cfg =
+            AppConfig::from_toml_str("vision_fallback = true\nuse_vision_ocr = true\n").unwrap();
         assert!(cfg.vision_fallback);
 
         // 4. Both conflicting: canonical true, legacy false (order 1)
-        let cfg1 = AppConfig::from_toml_str("vision_fallback = true\nuse_vision_ocr = false\n");
+        let cfg1 =
+            AppConfig::from_toml_str("vision_fallback = true\nuse_vision_ocr = false\n").unwrap();
         assert!(cfg1.vision_fallback);
 
         // 5. Both conflicting: canonical true, legacy false (order 2 - legacy first)
-        let cfg2 = AppConfig::from_toml_str("use_vision_ocr = false\nvision_fallback = true\n");
+        let cfg2 =
+            AppConfig::from_toml_str("use_vision_ocr = false\nvision_fallback = true\n").unwrap();
         assert!(cfg2.vision_fallback);
         assert_eq!(cfg1.vision_fallback, cfg2.vision_fallback);
 
         // 6. Both conflicting: canonical false, legacy true (order 1)
-        let cfg3 = AppConfig::from_toml_str("vision_fallback = false\nuse_vision_ocr = true\n");
+        let cfg3 =
+            AppConfig::from_toml_str("vision_fallback = false\nuse_vision_ocr = true\n").unwrap();
         assert!(!cfg3.vision_fallback);
 
         // 7. Both conflicting: canonical false, legacy true (order 2)
-        let cfg4 = AppConfig::from_toml_str("use_vision_ocr = true\nvision_fallback = false\n");
+        let cfg4 =
+            AppConfig::from_toml_str("use_vision_ocr = true\nvision_fallback = false\n").unwrap();
         assert!(!cfg4.vision_fallback);
         assert_eq!(cfg3.vision_fallback, cfg4.vision_fallback);
 
         // 8. Neither specified -> default false
-        let cfg_none = AppConfig::from_toml_str("");
+        let cfg_none = AppConfig::from_toml_str("").unwrap();
         assert!(!cfg_none.vision_fallback);
 
         // Serde JSON deserialization with both fields present (must not fail duplicate field)
@@ -1101,15 +1254,15 @@ mod tests {
     #[test]
     fn test_dump_ocr_config_parsing() {
         let toml_table = "[debug]\ndump_ocr = true\n";
-        let cfg1 = AppConfig::from_toml_str(toml_table);
+        let cfg1 = AppConfig::from_toml_str(toml_table).unwrap();
         assert!(cfg1.dump_ocr);
 
         let toml_flat = "dump_ocr = true\n";
-        let cfg2 = AppConfig::from_toml_str(toml_flat);
+        let cfg2 = AppConfig::from_toml_str(toml_flat).unwrap();
         assert!(cfg2.dump_ocr);
 
         let toml_off = "[debug]\ndump_ocr = false\n";
-        let cfg3 = AppConfig::from_toml_str(toml_off);
+        let cfg3 = AppConfig::from_toml_str(toml_off).unwrap();
         assert!(!cfg3.dump_ocr);
     }
 
@@ -1120,7 +1273,7 @@ mod tests {
             openai_base_url = "https://api.example.com/v1#fragment" # trailing comment
             auto_mode_interval_ms = 500 # interval comment
         "#;
-        let cfg = AppConfig::from_toml_str(toml);
+        let cfg = AppConfig::from_toml_str(toml).unwrap();
         assert_eq!(cfg.python_path, "C:/env #1/python.exe");
         assert_eq!(cfg.openai_base_url, "https://api.example.com/v1#fragment");
         assert_eq!(cfg.auto_mode_interval_ms, 500);
@@ -1133,7 +1286,7 @@ mod tests {
             gemini_api_key = "AIzaSy..."
             openai_api_key = "gsk_..."
         "#;
-        let cfg_placeholders = AppConfig::from_toml_str(toml_placeholders);
+        let cfg_placeholders = AppConfig::from_toml_str(toml_placeholders).unwrap();
         assert_eq!(cfg_placeholders.deepl_api_key, None);
         assert_eq!(cfg_placeholders.gemini_api_key, None);
         assert_eq!(cfg_placeholders.openai_api_key, None);
@@ -1143,7 +1296,7 @@ mod tests {
             gemini_api_key = "your-gemini-key"
             openai_api_key = "your-openai-or-groq-key"
         "#;
-        let cfg_readme = AppConfig::from_toml_str(toml_readme_placeholders);
+        let cfg_readme = AppConfig::from_toml_str(toml_readme_placeholders).unwrap();
         assert_eq!(cfg_readme.deepl_api_key, None);
         assert_eq!(cfg_readme.gemini_api_key, None);
         assert_eq!(cfg_readme.openai_api_key, None);
@@ -1153,7 +1306,7 @@ mod tests {
             gemini_api_key = "AIzaSyValidGeminiKey123"
             openai_api_key = "gsk_valid_openai_token_456"
         "#;
-        let cfg_valid = AppConfig::from_toml_str(toml_valid);
+        let cfg_valid = AppConfig::from_toml_str(toml_valid).unwrap();
         assert_eq!(
             cfg_valid.deepl_api_key.as_deref(),
             Some("real-deepl-key:fx")
@@ -1172,7 +1325,7 @@ mod tests {
             gemini_api_key = "  AIzaSyValidGeminiKey123\t"
             openai_api_key = " gsk_valid_openai_token_456 \n"
         "#;
-        let cfg_trimmed = AppConfig::from_toml_str(toml_trimmed);
+        let cfg_trimmed = AppConfig::from_toml_str(toml_trimmed).unwrap();
         assert_eq!(
             cfg_trimmed.deepl_api_key.as_deref(),
             Some("real-deepl-key:fx")
@@ -1246,11 +1399,15 @@ mod tests {
                 text: "Hello world".to_string(),
                 rect: ScreenRect::new(100, 100, 200, 30),
                 words: vec![
-                    RecognizedWord { confidence: None, is_estimated: false,
+                    RecognizedWord {
+                        confidence: None,
+                        is_estimated: false,
                         text: "Hello".to_string(),
                         rect: ScreenRect::new(100, 100, 90, 30),
                     },
-                    RecognizedWord { confidence: None, is_estimated: false,
+                    RecognizedWord {
+                        confidence: None,
+                        is_estimated: false,
                         text: "world".to_string(),
                         rect: ScreenRect::new(200, 100, 100, 30),
                     },
@@ -1296,11 +1453,15 @@ mod tests {
                     text: "Top line".to_string(),
                     rect: ScreenRect::new(100, 100, 200, 30), // Y: 100..130, center Y = 115
                     words: vec![
-                        RecognizedWord { confidence: None, is_estimated: false,
+                        RecognizedWord {
+                            confidence: None,
+                            is_estimated: false,
                             text: "Top".to_string(),
                             rect: ScreenRect::new(100, 100, 90, 30),
                         },
-                        RecognizedWord { confidence: None, is_estimated: false,
+                        RecognizedWord {
+                            confidence: None,
+                            is_estimated: false,
                             text: "line".to_string(),
                             rect: ScreenRect::new(200, 100, 100, 30),
                         },
@@ -1311,11 +1472,15 @@ mod tests {
                     text: "Bottom line".to_string(),
                     rect: ScreenRect::new(100, 120, 200, 30), // Y: 120..150, center Y = 135
                     words: vec![
-                        RecognizedWord { confidence: None, is_estimated: false,
+                        RecognizedWord {
+                            confidence: None,
+                            is_estimated: false,
                             text: "Bottom".to_string(),
                             rect: ScreenRect::new(100, 120, 90, 30),
                         },
-                        RecognizedWord { confidence: None, is_estimated: false,
+                        RecognizedWord {
+                            confidence: None,
+                            is_estimated: false,
                             text: "line".to_string(),
                             rect: ScreenRect::new(200, 120, 100, 30),
                         },
@@ -1325,7 +1490,7 @@ mod tests {
         };
         // Курсор в области перекрытия строк (120..130), в верхней части (Y = 122).
         // Расстояние до обеих строк = 0. До центра верхней: |115 - 122| = 7. До центра нижней: |135 - 122| = 13.
-        let target_top = find_text_under_cursor(&[block_overlap.clone()], 120, 122)
+        let target_top = find_text_under_cursor(std::slice::from_ref(&block_overlap), 120, 122)
             .expect("Top line must be selected");
         assert_eq!(target_top.word_text.as_deref(), Some("Top"));
         assert_eq!(target_top.sentence_text, "Top line Bottom line");
@@ -1344,7 +1509,9 @@ mod tests {
                 confidence: None,
                 text: "Target".to_string(),
                 rect: ScreenRect::new(100, 100, 100, 30),
-                words: vec![RecognizedWord { confidence: None, is_estimated: false,
+                words: vec![RecognizedWord {
+                    confidence: None,
+                    is_estimated: false,
                     text: "Target".to_string(),
                     rect: ScreenRect::new(100, 100, 100, 30),
                 }],
@@ -1352,10 +1519,12 @@ mod tests {
         };
 
         // Empty background eight pixels above a word is not a word hit.
-        assert!(find_text_under_cursor(&[single_word_block.clone()], 100, 92).is_none());
+        assert!(
+            find_text_under_cursor(std::slice::from_ref(&single_word_block), 100, 92).is_none()
+        );
 
         // Case 3: курсор в 30 px от всего — None
-        let target_30px = find_text_under_cursor(&[single_word_block.clone()], 100, 70);
+        let target_30px = find_text_under_cursor(std::slice::from_ref(&single_word_block), 100, 70);
         assert!(target_30px.is_none(), "Cursor at 30px must return None");
 
         // Case 4: курсор внутри рамки слова — выбирается оно
@@ -1373,7 +1542,9 @@ mod tests {
                 confidence: None,
                 text: "Target".to_string(),
                 rect: ScreenRect::new(100, 100, 100, 30),
-                words: vec![RecognizedWord { confidence: None, is_estimated: false,
+                words: vec![RecognizedWord {
+                    confidence: None,
+                    is_estimated: false,
                     text: "Target".to_string(),
                     rect: ScreenRect::new(100, 100, 100, 30),
                 }],
@@ -1381,9 +1552,9 @@ mod tests {
         };
 
         // A line twenty pixels away cannot supply a word under the cursor.
-        assert!(find_text_under_cursor(&[block.clone()], 120, 80).is_none());
-        assert!(find_text_under_cursor(&[block.clone()], 120, 98).is_some());
-        assert!(find_text_under_cursor(&[block.clone()], 120, 97).is_none());
+        assert!(find_text_under_cursor(std::slice::from_ref(&block), 120, 80).is_none());
+        assert!(find_text_under_cursor(std::slice::from_ref(&block), 120, 98).is_some());
+        assert!(find_text_under_cursor(std::slice::from_ref(&block), 120, 97).is_none());
 
         // Cursor at (120, 74) is 26 px above line rect (exceeds LINE_MAX_DISTANCE <= 24)
         let miss = find_text_under_cursor(&[block], 120, 74);
@@ -1447,7 +1618,7 @@ mod tests {
 
     #[test]
     fn test_load_or_default_returns_valid_config() {
-        let config = AppConfig::load_or_default();
+        let config = AppConfig::load_or_default().unwrap();
         assert!(!config.source_lang.is_empty());
         assert!(!config.target_lang.is_empty());
         assert!(config.auto_mode_interval_ms >= 100);
@@ -1457,7 +1628,7 @@ mod tests {
     fn test_app_config_default_roundtrip_toml() {
         let def = AppConfig::default();
         let toml_str = toml::to_string_pretty(&def).expect("Serialization to TOML must succeed");
-        let parsed = AppConfig::from_toml_str(&toml_str);
+        let parsed = AppConfig::from_toml_str(&toml_str).unwrap();
         assert_eq!(parsed.provider, def.provider);
         assert_eq!(parsed.ocr_engine, def.ocr_engine);
         assert_eq!(parsed.ocr_lang, def.ocr_lang);
@@ -1499,15 +1670,21 @@ mod tests {
                 text: "PLEASE FOLLOW INSTRUCTIONS!".to_string(),
                 rect: ScreenRect::new(100, 100, 200, 30),
                 words: vec![
-                    RecognizedWord { confidence: None, is_estimated: false,
+                    RecognizedWord {
+                        confidence: None,
+                        is_estimated: false,
                         text: "PLEASE".to_string(),
                         rect: ScreenRect::new(100, 100, 60, 30),
                     },
-                    RecognizedWord { confidence: None, is_estimated: false,
+                    RecognizedWord {
+                        confidence: None,
+                        is_estimated: false,
                         text: "FOLLOW".to_string(),
                         rect: ScreenRect::new(165, 100, 60, 30),
                     },
-                    RecognizedWord { confidence: None, is_estimated: false,
+                    RecognizedWord {
+                        confidence: None,
+                        is_estimated: false,
                         text: "IN".to_string(), // 1-2 char fragment
                         rect: ScreenRect::new(230, 100, 70, 30),
                     },
@@ -1516,7 +1693,8 @@ mod tests {
         };
 
         // Cursor on the fragment "IN" at (235, 105)
-        let found = find_text_under_cursor(&[block], 235, 105).expect("Should find text under cursor");
+        let found =
+            find_text_under_cursor(&[block], 235, 105).expect("Should find text under cursor");
         assert_eq!(found.word_text.as_deref(), Some("IN"));
         assert_eq!(found.sentence_text, "PLEASE FOLLOW INSTRUCTIONS!");
     }
@@ -1530,28 +1708,59 @@ mod tests {
 
     #[test]
     fn cursor_token_rejects_corruption_before_removing_punctuation() {
-        for raw in ["*#Jdlk;@#", "Jdlk;@#k4", "*#($#", "hello;world", "1ONG", "3D",
-            "hello_world", "-hello", "hello-", "don't--go", "rock-'roll", "..."] {
-            assert_eq!(cursor_word_token(raw), None, "Corrupt token accepted: {raw}");
+        for raw in [
+            "*#Jdlk;@#",
+            "Jdlk;@#k4",
+            "*#($#",
+            "hello;world",
+            "1ONG",
+            "3D",
+            "hello_world",
+            "-hello",
+            "hello-",
+            "don't--go",
+            "rock-'roll",
+            "...",
+        ] {
+            assert_eq!(
+                cursor_word_token(raw),
+                None,
+                "Corrupt token accepted: {raw}"
+            );
         }
-        for (raw, expected) in [("«HELLO»,", "HELLO"), ("(McDonald)", "McDonald"),
-            ("iPhone!", "iPhone"), ("don't", "don't"), ("let’s", "let’s"),
-            ("state-of-the-art", "state-of-the-art"), ("café", "café"),
-            ("「你好」", "你好"), ("Привет!", "Привет"), ("—Hello—", "Hello")] {
+        for (raw, expected) in [
+            ("«HELLO»,", "HELLO"),
+            ("(McDonald)", "McDonald"),
+            ("iPhone!", "iPhone"),
+            ("don't", "don't"),
+            ("let’s", "let’s"),
+            ("state-of-the-art", "state-of-the-art"),
+            ("café", "café"),
+            ("「你好」", "你好"),
+            ("Привет!", "Привет"),
+            ("—Hello—", "Hello"),
+        ] {
             assert_eq!(cursor_word_token(raw), Some(expected));
         }
     }
 
     #[test]
     fn english_typographic_variants_compare_without_spelling_guesses() {
-        for (left, right) in [("don't", "don’t"), ("CAN'T", "can‘t"),
-            ("state-of-the-art", "state‑of‑the‑art"), ("co-operate", "co‐operate"),
-            ("O'Neill", "OʼNeill")] {
+        for (left, right) in [
+            ("don't", "don’t"),
+            ("CAN'T", "can‘t"),
+            ("state-of-the-art", "state‑of‑the‑art"),
+            ("co-operate", "co‐operate"),
+            ("O'Neill", "OʼNeill"),
+        ] {
             assert_eq!(cursor_word_key(left), cursor_word_key(right));
             assert!(cursor_word_key(left).is_some());
         }
         assert_eq!(cursor_word_token("iPhone"), Some("iPhone"));
-        assert_eq!(cursor_word_token("state‑of‑the‑art"), Some("state‑of‑the‑art"));
+        assert_eq!(
+            cursor_word_token("state‑of‑the‑art"),
+            Some("state‑of‑the‑art")
+        );
         assert_ne!(cursor_word_key("form"), cursor_word_key("from"));
         assert_ne!(cursor_word_key("Hello"), cursor_word_key("Help"));
         assert_eq!(cursor_word_key("d0n't"), None);
@@ -1562,23 +1771,44 @@ mod tests {
         assert_eq!(cursor_word_spelling("OʼNeill"), Some("O'Neill".to_string()));
     }
 
-    fn cursor_test_block(text: &str, line_rect: ScreenRect, words: Vec<RecognizedWord>) -> OcrBlock {
-        OcrBlock { text: text.to_string(), rect: line_rect,
-            lines: vec![RecognizedLine { confidence: None, text: text.to_string(),
-                rect: line_rect, words }] }
+    fn cursor_test_block(
+        text: &str,
+        line_rect: ScreenRect,
+        words: Vec<RecognizedWord>,
+    ) -> OcrBlock {
+        OcrBlock {
+            text: text.to_string(),
+            rect: line_rect,
+            lines: vec![RecognizedLine {
+                confidence: None,
+                text: text.to_string(),
+                rect: line_rect,
+                words,
+            }],
+        }
     }
 
     #[test]
     fn cursor_selects_near_word_before_a_closer_empty_part_of_another_line() {
         let make_word = |text: &str, rect| RecognizedWord {
-            confidence: None, is_estimated: false, text: text.to_string(), rect,
+            confidence: None,
+            is_estimated: false,
+            text: text.to_string(),
+            rect,
         };
-        let wide = cursor_test_block("LEFT RIGHT", ScreenRect::new(100, 100, 400, 20), vec![
-            make_word("LEFT", ScreenRect::new(100, 100, 50, 20)),
-            make_word("RIGHT", ScreenRect::new(450, 100, 50, 20)),
-        ]);
-        let target = cursor_test_block("TARGET", ScreenRect::new(200, 123, 50, 20),
-            vec![make_word("TARGET", ScreenRect::new(200, 123, 50, 20))]);
+        let wide = cursor_test_block(
+            "LEFT RIGHT",
+            ScreenRect::new(100, 100, 400, 20),
+            vec![
+                make_word("LEFT", ScreenRect::new(100, 100, 50, 20)),
+                make_word("RIGHT", ScreenRect::new(450, 100, 50, 20)),
+            ],
+        );
+        let target = cursor_test_block(
+            "TARGET",
+            ScreenRect::new(200, 123, 50, 20),
+            vec![make_word("TARGET", ScreenRect::new(200, 123, 50, 20))],
+        );
         let result = find_text_under_cursor(&[wide, target], 220, 121).unwrap();
         assert_eq!(result.word_text.as_deref(), Some("TARGET"));
         assert_eq!(result.sentence_text, "TARGET");
@@ -1588,7 +1818,10 @@ mod tests {
     fn cursor_rejects_equal_geometry_conflicts_and_prefers_detected_to_estimated_boxes() {
         let rect = ScreenRect::new(100, 100, 80, 20);
         let make_word = |text: &str, is_estimated| RecognizedWord {
-            confidence: Some(0.99), is_estimated, text: text.to_string(), rect,
+            confidence: Some(0.99),
+            is_estimated,
+            text: text.to_string(),
+            rect,
         };
         let first = cursor_test_block("HELLO", rect, vec![make_word("HELLO", false)]);
         let conflict = cursor_test_block("WORLD", rect, vec![make_word("WORLD", false)]);
@@ -1602,9 +1835,16 @@ mod tests {
     #[test]
     fn cursor_retains_raw_token_confidence_and_geometry_for_targeted_retry() {
         let rect = ScreenRect::new(100, 100, 80, 20);
-        let block = cursor_test_block("*#Jdlk;@#", rect, vec![RecognizedWord {
-            confidence: Some(0.01), is_estimated: true, text: "*#Jdlk;@#".to_string(), rect,
-        }]);
+        let block = cursor_test_block(
+            "*#Jdlk;@#",
+            rect,
+            vec![RecognizedWord {
+                confidence: Some(0.01),
+                is_estimated: true,
+                text: "*#Jdlk;@#".to_string(),
+                rect,
+            }],
+        );
         let result = find_text_under_cursor(&[block], 120, 110).unwrap();
         assert_eq!(result.word_text, None);
         assert_eq!(result.raw_word.as_deref(), Some("*#Jdlk;@#"));
@@ -1619,20 +1859,29 @@ mod tests {
         let make_block = |text: &str, y| {
             let rect = ScreenRect::new(100, y, 180, 20);
             OcrBlock {
-                text: text.to_string(), rect,
+                text: text.to_string(),
+                rect,
                 lines: vec![RecognizedLine {
                     confidence: None,
-                    text: text.to_string(), rect,
-                    words: vec![RecognizedWord { confidence: None, is_estimated: false, text: text.to_string(), rect }],
+                    text: text.to_string(),
+                    rect,
+                    words: vec![RecognizedWord {
+                        confidence: None,
+                        is_estimated: false,
+                        text: text.to_string(),
+                        rect,
+                    }],
                 }],
             }
         };
-        let blocks = vec![make_block("FIRST PANEL", 100), make_block("SECOND PANEL", 132)];
+        let blocks = vec![
+            make_block("FIRST PANEL", 100),
+            make_block("SECOND PANEL", 132),
+        ];
         let selected = find_text_under_cursor(&blocks, 110, 110).unwrap();
         assert_eq!(selected.sentence_text, "FIRST PANEL");
         assert_eq!(selected.sentence_rect, blocks[0].rect);
         let selected = find_text_under_cursor(&blocks, 110, 142).unwrap();
         assert_eq!(selected.sentence_text, "SECOND PANEL");
     }
-
 }

@@ -42,8 +42,12 @@ impl ContextManager {
         mgr.add_glossary_term("ATK", "АТК", Some("Attack power".to_string()));
         mgr.add_glossary_term("DEF", "ЗАЩ", Some("Defense power".to_string()));
         mgr.add_glossary_term("NPC", "NPC", Some("Non-player character".to_string()));
-        *mgr.russian_default_terms.lock().unwrap_or_else(|e| e.into_inner()) =
-            ["exp", "lv", "atk", "def"].into_iter().map(str::to_owned).collect();
+        *mgr.russian_default_terms
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = ["exp", "lv", "atk", "def"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
 
         mgr
     }
@@ -59,7 +63,9 @@ impl ContextManager {
             },
         );
         // An explicit custom entry applies to all targets, even when it replaces a default.
-        self.russian_default_terms.lock().unwrap_or_else(|e| e.into_inner())
+        self.russian_default_terms
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
             .remove(&original.to_lowercase());
     }
 
@@ -87,13 +93,20 @@ impl ContextManager {
 
     fn postprocess_for_target(&self, translated: &str, target_lang: &str) -> String {
         let g = self.glossary.lock().unwrap_or_else(|e| e.into_inner());
-        let russian_defaults = self.russian_default_terms.lock().unwrap_or_else(|e| e.into_inner());
+        let russian_defaults = self
+            .russian_default_terms
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let mut result = translated.to_string();
         let mut lower_result = result.to_lowercase();
 
-        let mut entries: Vec<&GlossaryEntry> = g.iter().filter(|(key, _)|
-            target_lang.eq_ignore_ascii_case("ru") || !russian_defaults.contains(*key))
-            .map(|(_, entry)| entry).collect();
+        let mut entries: Vec<&GlossaryEntry> = g
+            .iter()
+            .filter(|(key, _)| {
+                target_lang.eq_ignore_ascii_case("ru") || !russian_defaults.contains(*key)
+            })
+            .map(|(_, entry)| entry)
+            .collect();
         // Sort descending by original term length so compound terms (e.g. "MAX HP")
         // are replaced before shorter sub-terms (e.g. "HP").
         entries.sort_by_key(|a| std::cmp::Reverse(a.original.len()));
@@ -130,14 +143,28 @@ impl ContextManager {
 
     fn format_glossary_context(&self, target_lang: &str) -> String {
         let glossary = self.glossary.lock().unwrap_or_else(|e| e.into_inner());
-        let russian_defaults = self.russian_default_terms.lock().unwrap_or_else(|e| e.into_inner());
-        let mut entries = glossary.iter().filter(|(key, _)|
-            target_lang.eq_ignore_ascii_case("ru") || !russian_defaults.contains(*key))
-            .map(|(_, entry)| entry).collect::<Vec<_>>();
+        let russian_defaults = self
+            .russian_default_terms
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut entries = glossary
+            .iter()
+            .filter(|(key, _)| {
+                target_lang.eq_ignore_ascii_case("ru") || !russian_defaults.contains(*key)
+            })
+            .map(|(_, entry)| entry)
+            .collect::<Vec<_>>();
         entries.sort_by(|left, right| left.original.cmp(&right.original));
-        entries.iter().map(|entry| serde_json::json!({
-            "source": entry.original, "preferred": entry.replacement, "notes": entry.notes,
-        }).to_string()).collect::<Vec<_>>().join("\n")
+        entries
+            .iter()
+            .map(|entry| {
+                serde_json::json!({
+                    "source": entry.original, "preferred": entry.replacement, "notes": entry.notes,
+                })
+                .to_string()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 }
 
@@ -169,22 +196,26 @@ fn match_find_at(source: &str, start_idx: usize, find_lower: &str) -> Option<usi
                 .chars()
                 .next()
                 .is_some_and(|c| c.is_alphanumeric());
-            if find_first_alpha && start_idx > 0
+            if find_first_alpha
+                && start_idx > 0
                 && let Some(prev_ch) = source[..start_idx].chars().next_back()
-                    && prev_ch.is_alphanumeric() {
-                        return None;
-                    }
+                && prev_ch.is_alphanumeric()
+            {
+                return None;
+            }
 
             let match_end = start_idx + offset + ch.len_utf8();
             let find_last_alpha = find_lower
                 .chars()
                 .next_back()
                 .is_some_and(|c| c.is_alphanumeric());
-            if find_last_alpha && match_end < source.len()
+            if find_last_alpha
+                && match_end < source.len()
                 && let Some(next_ch) = source[match_end..].chars().next()
-                    && next_ch.is_alphanumeric() {
-                        return None;
-                    }
+                && next_ch.is_alphanumeric()
+            {
+                return None;
+            }
 
             return Some(offset + ch.len_utf8());
         }
@@ -478,91 +509,233 @@ fn nonempty_translation(text: &str, service: &str) -> Result<String, String> {
 /// alphabet. Restrict this to common English dialogue openings to preserve
 /// real hyphenated terms such as D-Day and B-cell.
 fn google_dialogue_input<'a>(text: &'a str, source: &str, target: &str) -> (&'a str, usize) {
-    let language = |tag: &str, expected| tag.split(['-', '_']).next()
-        .is_some_and(|base| base.eq_ignore_ascii_case(expected));
-    if !language(source, "en") || !language(target, "ru") { return (text, 0); }
-    let Some((first, _)) = text.split_once(char::is_whitespace) else { return (text, 0); };
+    let language = |tag: &str, expected| {
+        tag.split(['-', '_'])
+            .next()
+            .is_some_and(|base| base.eq_ignore_ascii_case(expected))
+    };
+    if !language(source, "en") || !language(target, "ru") {
+        return (text, 0);
+    }
+    let Some((first, _)) = text.split_once(char::is_whitespace) else {
+        return (text, 0);
+    };
     let parts = first.split('-').collect::<Vec<_>>();
-    let Some(word) = parts.last().copied() else { return (text, 0); };
+    let Some(word) = parts.last().copied() else {
+        return (text, 0);
+    };
     let lower = word.to_ascii_lowercase();
-    if parts.len() < 2 || !matches!(lower.as_str(),
-        "did" | "do" | "does" | "is" | "are" | "was" | "were" | "can" | "could"
-        | "will" | "would" | "should" | "have" | "has" | "had" | "what" | "who"
-        | "when" | "where" | "why" | "how" | "i" | "you" | "he" | "she" | "we" | "they")
-        || !parts[..parts.len() - 1].iter().all(|part|
-            part.len() == 1 && part.as_bytes()[0].is_ascii_alphabetic()
-                && part.as_bytes()[0].eq_ignore_ascii_case(&word.as_bytes()[0])) {
+    if parts.len() < 2
+        || !matches!(
+            lower.as_str(),
+            "did"
+                | "do"
+                | "does"
+                | "is"
+                | "are"
+                | "was"
+                | "were"
+                | "can"
+                | "could"
+                | "will"
+                | "would"
+                | "should"
+                | "have"
+                | "has"
+                | "had"
+                | "what"
+                | "who"
+                | "when"
+                | "where"
+                | "why"
+                | "how"
+                | "i"
+                | "you"
+                | "he"
+                | "she"
+                | "we"
+                | "they"
+        )
+        || !parts[..parts.len() - 1].iter().all(|part| {
+            part.len() == 1
+                && part.as_bytes()[0].is_ascii_alphabetic()
+                && part.as_bytes()[0].eq_ignore_ascii_case(&word.as_bytes()[0])
+        })
+    {
         return (text, 0);
     }
     (&text[first.len() - word.len()..], parts.len() - 1)
 }
 
-fn google_batchable_indices(indices: &[usize], texts: &[String], source: &str, target: &str) -> Vec<usize> {
-    indices.iter().copied().filter(|&i| google_dialogue_input(&texts[i], source, target).1 == 0).collect()
+fn google_batchable_indices(
+    indices: &[usize],
+    texts: &[String],
+    source: &str,
+    target: &str,
+) -> Vec<usize> {
+    indices
+        .iter()
+        .copied()
+        .filter(|&i| google_dialogue_input(&texts[i], source, target).1 == 0)
+        .collect()
 }
 
 /// Google misreads English comic capitals as names/emphasis. Prepare only its
 /// request, keeping observed OCR, dictionary spelling, history, and other
 /// providers intact. Short labels, mixed-case names and identifiers stay intact.
 fn google_readable_input(text: &str, source: &str, target: &str) -> String {
-    let base = |tag: &str| tag.split(['-', '_']).next().unwrap_or("").to_ascii_lowercase();
-    if base(source) != "en" || base(target) != "ru" { return text.to_string(); }
-    text.split(GOOGLE_SEPARATOR).map(|paragraph| {
-        let capitals = paragraph.split_whitespace().count() >= 4
-            && paragraph.chars().any(|ch| ch.is_ascii_uppercase())
-            && !paragraph.chars().any(|ch| ch.is_ascii_lowercase());
-        let mut result = if capitals {
-            let mut start_sentence = true;
-            paragraph.split_inclusive(char::is_whitespace).map(|token| {
-                let core = token.trim_matches(|ch: char| !ch.is_ascii_alphanumeric() && ch != '\'');
-                let preserve = core.chars().any(|ch| ch.is_ascii_digit()) || matches!(core,
-                    "US" | "UK" | "USA" | "UN" | "EU" | "AI" | "API" | "CPU" | "GPU" | "RAM"
-                    | "HP" | "MP" | "EXP" | "XP" | "LV" | "ATK" | "DEF" | "NPC" | "RPG" | "DLC"
-                    | "FPS" | "VR" | "AR" | "PC" | "TV" | "DNA" | "ID" | "OK");
-                let pronoun = matches!(core, "I" | "I'M" | "I'LL" | "I'D" | "I'VE");
-                let mut first_letter = true;
-                token.chars().map(|ch| {
-                    if ch.is_ascii_alphabetic() {
-                        let uppercase = preserve || start_sentence || (first_letter && pronoun);
-                        start_sentence = false;
-                        first_letter = false;
-                        if uppercase { ch.to_ascii_uppercase() } else { ch.to_ascii_lowercase() }
-                    } else {
-                        if matches!(ch, '.' | '!' | '?') { start_sentence = true; }
-                        ch
-                    }
-                }).collect::<String>()
-            }).collect::<String>()
-        } else { paragraph.to_string() };
-        // Equivalent English paraphrases avoid Google's literal reading of
-        // these idioms. No Russian translations or screenshot-specific replies
-        // are substituted; negation and the surrounding utterance are retained.
-        for (idiom, paraphrase) in [("a hell of a fight", "a very tough fight"),
-                                    ("come to think of it", "now that I think about it")] {
-            result = regex_simple_replace(&result, idiom, paraphrase).unwrap_or(result);
-        }
-        if paragraph.chars().find(|ch| ch.is_alphabetic()).is_some_and(|ch| ch.is_uppercase())
-            && let Some((offset, first)) = result.char_indices().find(|(_, ch)| ch.is_ascii_alphabetic()) {
-            result.replace_range(offset..offset + first.len_utf8(), &first.to_ascii_uppercase().to_string());
-        }
-        result
-    }).collect::<Vec<_>>().join(GOOGLE_SEPARATOR)
+    let base = |tag: &str| {
+        tag.split(['-', '_'])
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase()
+    };
+    if base(source) != "en" || base(target) != "ru" {
+        return text.to_string();
+    }
+    text.split(GOOGLE_SEPARATOR)
+        .map(|paragraph| {
+            let capitals = paragraph.split_whitespace().count() >= 4
+                && paragraph.chars().any(|ch| ch.is_ascii_uppercase())
+                && !paragraph.chars().any(|ch| ch.is_ascii_lowercase());
+            let mut result = if capitals {
+                let mut start_sentence = true;
+                paragraph
+                    .split_inclusive(char::is_whitespace)
+                    .map(|token| {
+                        let core = token
+                            .trim_matches(|ch: char| !ch.is_ascii_alphanumeric() && ch != '\'');
+                        let preserve = core.chars().any(|ch| ch.is_ascii_digit())
+                            || matches!(
+                                core,
+                                "US" | "UK"
+                                    | "USA"
+                                    | "UN"
+                                    | "EU"
+                                    | "AI"
+                                    | "API"
+                                    | "CPU"
+                                    | "GPU"
+                                    | "RAM"
+                                    | "HP"
+                                    | "MP"
+                                    | "EXP"
+                                    | "XP"
+                                    | "LV"
+                                    | "ATK"
+                                    | "DEF"
+                                    | "NPC"
+                                    | "RPG"
+                                    | "DLC"
+                                    | "FPS"
+                                    | "VR"
+                                    | "AR"
+                                    | "PC"
+                                    | "TV"
+                                    | "DNA"
+                                    | "ID"
+                                    | "OK"
+                            );
+                        let pronoun = matches!(core, "I" | "I'M" | "I'LL" | "I'D" | "I'VE");
+                        let mut first_letter = true;
+                        token
+                            .chars()
+                            .map(|ch| {
+                                if ch.is_ascii_alphabetic() {
+                                    let uppercase =
+                                        preserve || start_sentence || (first_letter && pronoun);
+                                    start_sentence = false;
+                                    first_letter = false;
+                                    if uppercase {
+                                        ch.to_ascii_uppercase()
+                                    } else {
+                                        ch.to_ascii_lowercase()
+                                    }
+                                } else {
+                                    if matches!(ch, '.' | '!' | '?') {
+                                        start_sentence = true;
+                                    }
+                                    ch
+                                }
+                            })
+                            .collect::<String>()
+                    })
+                    .collect::<String>()
+            } else {
+                paragraph.to_string()
+            };
+            // Equivalent English paraphrases avoid Google's literal reading of
+            // these idioms. No Russian translations or screenshot-specific replies
+            // are substituted; negation and the surrounding utterance are retained.
+            for (idiom, paraphrase) in [
+                ("a hell of a fight", "a very tough fight"),
+                ("come to think of it", "now that I think about it"),
+            ] {
+                result = regex_simple_replace(&result, idiom, paraphrase).unwrap_or(result);
+            }
+            if paragraph
+                .chars()
+                .find(|ch| ch.is_alphabetic())
+                .is_some_and(|ch| ch.is_uppercase())
+                && let Some((offset, first)) = result
+                    .char_indices()
+                    .find(|(_, ch)| ch.is_ascii_alphabetic())
+            {
+                result.replace_range(
+                    offset..offset + first.len_utf8(),
+                    &first.to_ascii_uppercase().to_string(),
+                );
+            }
+            result
+        })
+        .collect::<Vec<_>>()
+        .join(GOOGLE_SEPARATOR)
 }
 
 fn restore_russian_stutter(translated: &str, repeats: usize) -> String {
-    if repeats == 0 { return translated.to_string(); }
-    let Some((start, first)) = translated.char_indices().find(|(_, ch)| ch.is_alphabetic())
-        else { return translated.to_string(); };
+    if repeats == 0 {
+        return translated.to_string();
+    }
+    let Some((start, first)) = translated.char_indices().find(|(_, ch)| ch.is_alphabetic()) else {
+        return translated.to_string();
+    };
     let mut result = translated[..start].to_string();
-    for _ in 0..repeats { result.push(first); result.push('-'); }
-    let word = translated[start..].split_whitespace().next().unwrap_or("")
-        .trim_matches(|ch: char| !ch.is_alphabetic()).to_lowercase();
+    for _ in 0..repeats {
+        result.push(first);
+        result.push('-');
+    }
+    let word = translated[start..]
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .trim_matches(|ch: char| !ch.is_alphabetic())
+        .to_lowercase();
     // Lowercase ordinary sentence openings; preserve capitalized proper names.
-    if matches!(word.as_str(), "он" | "она" | "оно" | "они" | "я" | "ты" | "вы"
-        | "мы" | "что" | "кто" | "как" | "где" | "когда" | "почему" | "зачем"
-        | "это" | "неужели" | "разве" | "может") {
+    if matches!(
+        word.as_str(),
+        "он" | "она"
+            | "оно"
+            | "они"
+            | "я"
+            | "ты"
+            | "вы"
+            | "мы"
+            | "что"
+            | "кто"
+            | "как"
+            | "где"
+            | "когда"
+            | "почему"
+            | "зачем"
+            | "это"
+            | "неужели"
+            | "разве"
+            | "может"
+    ) {
         result.extend(first.to_lowercase());
-    } else { result.push(first); }
+    } else {
+        result.push(first);
+    }
     result.push_str(&translated[start + first.len_utf8()..]);
     result
 }
@@ -601,7 +774,10 @@ pub fn parse_vision_blocks_json_with_box_2d(
     json_str: &str,
     roi: &ScreenRect,
 ) -> Result<Vec<TranslationBlock>, String> {
-    if roi.is_empty() || roi.x.checked_add(roi.width).is_none() || roi.y.checked_add(roi.height).is_none() {
+    if roi.is_empty()
+        || roi.x.checked_add(roi.width).is_none()
+        || roi.y.checked_add(roi.height).is_none()
+    {
         return Err("Vision: invalid image bounds".to_string());
     }
     let mut clean_json = json_str.trim();
@@ -624,7 +800,8 @@ pub fn parse_vision_blocks_json_with_box_2d(
     let end_idx = clean_json
         .rfind(']')
         .ok_or_else(|| "No closing bracket found in vision response".to_string())?;
-    let array_slice = clean_json.get(start_idx..=end_idx)
+    let array_slice = clean_json
+        .get(start_idx..=end_idx)
         .ok_or_else(|| "Invalid JSON array boundaries in vision response".to_string())?;
 
     let items: Vec<serde_json::Value> = serde_json::from_str(array_slice)
@@ -667,8 +844,13 @@ pub fn parse_vision_blocks_json_with_box_2d(
             });
 
         let (ymin, xmin, ymax, xmax) = box_coords
-            .filter(|&(ymin, xmin, ymax, xmax)| [ymin, xmin, ymax, xmax].iter()
-                .all(|n| n.is_finite() && (0.0..=1000.0).contains(n)) && ymin < ymax && xmin < xmax)
+            .filter(|&(ymin, xmin, ymax, xmax)| {
+                [ymin, xmin, ymax, xmax]
+                    .iter()
+                    .all(|n| n.is_finite() && (0.0..=1000.0).contains(n))
+                    && ymin < ymax
+                    && xmin < xmax
+            })
             .ok_or_else(|| "Vision: invalid normalized box_2d".to_string())?;
         // Derive both edges before rounding; tiny valid boxes still occupy one
         // pixel inside the image. Checked ROI endpoints make addition safe.
@@ -678,7 +860,12 @@ pub fn parse_vision_blocks_json_with_box_2d(
         let local_y = local_y.min(roi.height - 1);
         let right = (((xmax * roi.width as f64) / 1000.0).round() as i32).max(local_x + 1);
         let bottom = (((ymax * roi.height as f64) / 1000.0).round() as i32).max(local_y + 1);
-        let rect = ScreenRect::new(roi.x + local_x, roi.y + local_y, right - local_x, bottom - local_y);
+        let rect = ScreenRect::new(
+            roi.x + local_x,
+            roi.y + local_y,
+            right - local_x,
+            bottom - local_y,
+        );
 
         blocks.push(TranslationBlock {
             original_text: orig.to_string(),
@@ -770,7 +957,9 @@ pub fn urlencode(s: &str) -> String {
 }
 
 fn is_groq_url(base_url: &str) -> bool {
-    reqwest::Url::parse(base_url).ok().and_then(|url| url.host_str().map(str::to_owned))
+    reqwest::Url::parse(base_url)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_owned))
         .is_some_and(|host| host == "groq.com" || host.ends_with(".groq.com"))
 }
 
@@ -780,19 +969,31 @@ pub fn resolve_openai_vision_model<'a>(
     base_url: &str,
     text_model: &'a str,
 ) -> Result<&'a str, String> {
-    let explicit_model = explicit_model.map(str::trim).filter(|model| !model.is_empty());
+    let explicit_model = explicit_model
+        .map(str::trim)
+        .filter(|model| !model.is_empty());
     if is_groq_url(base_url) {
         let model = explicit_model.ok_or_else(||
             "Groq Vision: задайте openai_vision_model в config.toml (отдельную модель с поддержкой изображений)".to_string())?;
-        if matches!(model, "llama-3.2-11b-vision-preview" | "llama-3.2-90b-vision-preview") {
-            return Err("Groq Vision: указанная модель снята с обслуживания; обновите openai_vision_model".to_string());
+        if matches!(
+            model,
+            "llama-3.2-11b-vision-preview" | "llama-3.2-90b-vision-preview"
+        ) {
+            return Err(
+                "Groq Vision: указанная модель снята с обслуживания; обновите openai_vision_model"
+                    .to_string(),
+            );
         }
         return Ok(model);
     }
     if let Some(explicit) = explicit_model {
         Ok(explicit)
-    } else if reqwest::Url::parse(base_url).ok().and_then(|url| url.host_str().map(str::to_owned))
-        .is_some_and(|host| host == "api.openai.com") && !text_model.contains("gpt-4") {
+    } else if reqwest::Url::parse(base_url)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_owned))
+        .is_some_and(|host| host == "api.openai.com")
+        && !text_model.contains("gpt-4")
+    {
         Ok("gpt-4o-mini")
     } else {
         Ok(text_model)
@@ -884,22 +1085,38 @@ impl RetryState {
     fn display_message(&self, label: &str) -> Option<String> {
         let message = self.message.as_ref()?;
         if self.permanent {
-            Some(format!("{label} остановлен: проверьте настройки и нажмите Alt+T. {message}"))
-        } else if let Some(remaining) = self.until.and_then(|until| until.checked_duration_since(Instant::now())) {
-            Some(format!("{label}: повтор через {} с. {message}", remaining.as_secs() + u64::from(remaining.subsec_nanos() > 0)))
-        } else { Some(message.clone()) }
+            Some(format!(
+                "{label} остановлен: проверьте настройки и нажмите Alt+T. {message}"
+            ))
+        } else if let Some(remaining) = self
+            .until
+            .and_then(|until| until.checked_duration_since(Instant::now()))
+        {
+            Some(format!(
+                "{label}: повтор через {} с. {message}",
+                remaining.as_secs() + u64::from(remaining.subsec_nanos() > 0)
+            ))
+        } else {
+            Some(message.clone())
+        }
     }
 
     fn fail(&mut self, message: String, status: Option<u16>, retry_after: Option<Duration>) {
-        if self.permanent { return; }
+        if self.permanent {
+            return;
+        }
         self.failures = self.failures.saturating_add(1);
-        self.permanent = status.is_some_and(|code| (400..500).contains(&code)
-            && !matches!(code, 408 | 425 | 429));
-        let backoff = Duration::from_secs(5 * (1u64 << self.failures.saturating_sub(1).min(4))).min(Duration::from_secs(60));
+        self.permanent = status
+            .is_some_and(|code| (400..500).contains(&code) && !matches!(code, 408 | 425 | 429));
+        let backoff = Duration::from_secs(5 * (1u64 << self.failures.saturating_sub(1).min(4)))
+            .min(Duration::from_secs(60));
         let delay = retry_after.unwrap_or(backoff).max(backoff);
         if let Some(deadline) = Instant::now().checked_add(delay) {
             // Concurrent failures may extend a server's Retry-After, never shorten it.
-            self.until = Some(self.until.map_or(deadline, |existing| existing.max(deadline)));
+            self.until = Some(
+                self.until
+                    .map_or(deadline, |existing| existing.max(deadline)),
+            );
         } else {
             // An unreasonable Retry-After must never turn an overflow into an immediate retry.
             self.permanent = true;
@@ -909,8 +1126,16 @@ impl RetryState {
 }
 
 fn retry_after_delay(value: &str, now: SystemTime) -> Option<Duration> {
-    value.trim().parse::<u64>().ok().map(Duration::from_secs)
-        .or_else(|| httpdate::parse_http_date(value).ok().map(|date| date.duration_since(now).unwrap_or_default()))
+    value
+        .trim()
+        .parse::<u64>()
+        .ok()
+        .map(Duration::from_secs)
+        .or_else(|| {
+            httpdate::parse_http_date(value)
+                .ok()
+                .map(|date| date.duration_since(now).unwrap_or_default())
+        })
 }
 
 pub struct TranslationBatchReport {
@@ -919,7 +1144,10 @@ pub struct TranslationBatchReport {
 }
 
 #[derive(Clone, Copy)]
-enum RequestRoute { Text, Vision }
+enum RequestRoute {
+    Text,
+    Vision,
+}
 
 enum TextBackend<'a> {
     Google,
@@ -928,10 +1156,21 @@ enum TextBackend<'a> {
     OpenAICompatible(&'a str),
 }
 
+const DEEPL_BODY_LIMIT: usize = 128 * 1024;
+const DEEPL_BATCH_LIMIT: usize = 50;
+
+enum DeepLReply {
+    Translated(Vec<String>),
+    BodyExceedsLimit,
+    ServerRejectedSize,
+}
+
 #[derive(Clone)]
 pub struct TranslatorService {
     #[cfg(test)]
     pub(crate) google_endpoint: Option<String>,
+    #[cfg(test)]
+    deepl_endpoint: Option<String>,
     client: reqwest::Client,
     context: Arc<ContextManager>,
     cache: Arc<TranslationCache>,
@@ -961,6 +1200,8 @@ impl TranslatorService {
         Self {
             #[cfg(test)]
             google_endpoint: None,
+            #[cfg(test)]
+            deepl_endpoint: None,
             client,
             context: Arc::new(ContextManager::new(max_history)),
             cache: Arc::new(TranslationCache::new(500)),
@@ -983,8 +1224,17 @@ impl TranslatorService {
     }
 
     pub fn retry_message(&self) -> Option<String> {
-        let text = self.retry.lock().unwrap_or_else(|e| e.into_inner()).display_message("Автоповтор");
-        text.or_else(|| self.vision_retry.lock().unwrap_or_else(|e| e.into_inner()).display_message("Vision"))
+        let text = self
+            .retry
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .display_message("Автоповтор");
+        text.or_else(|| {
+            self.vision_retry
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .display_message("Vision")
+        })
     }
 
     pub fn reset_retry(&self) {
@@ -993,12 +1243,25 @@ impl TranslatorService {
     }
 
     fn retry_state(&self, route: RequestRoute) -> &Mutex<RetryState> {
-        match route { RequestRoute::Text => &self.retry, RequestRoute::Vision => &self.vision_retry }
+        match route {
+            RequestRoute::Text => &self.retry,
+            RequestRoute::Vision => &self.vision_retry,
+        }
     }
 
     fn check_retry(&self, route: RequestRoute) -> Result<(), String> {
-        let state = self.retry_state(route).lock().unwrap_or_else(|e| e.into_inner());
-        if state.ready() { Ok(()) } else { Err(state.message.clone().unwrap_or_else(|| "Повторные запросы временно приостановлены".to_string())) }
+        let state = self
+            .retry_state(route)
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if state.ready() {
+            Ok(())
+        } else {
+            Err(state
+                .message
+                .clone()
+                .unwrap_or_else(|| "Повторные запросы временно приостановлены".to_string()))
+        }
     }
 
     fn configuration_error(&self, message: String, route: RequestRoute) -> String {
@@ -1012,24 +1275,33 @@ impl TranslatorService {
 
     fn text_backend<'a>(&self, config: &'a AppConfig) -> Result<TextBackend<'a>, String> {
         let require_key = |value: &'a Option<String>, setting: &str| {
-            value.as_deref().map(str::trim).filter(|key| !key.is_empty()).ok_or_else(|| {
-                self.configuration_error(
-                    format!(
-                        "{}: укажите {} в config.toml и перезапустите приложение",
-                        config.provider.display_name(),
-                        setting
-                    ),
-                    RequestRoute::Text,
-                )
-            })
+            value
+                .as_deref()
+                .map(str::trim)
+                .filter(|key| !key.is_empty())
+                .ok_or_else(|| {
+                    self.configuration_error(
+                        format!(
+                            "{}: укажите {} в config.toml и перезапустите приложение",
+                            config.provider.display_name(),
+                            setting
+                        ),
+                        RequestRoute::Text,
+                    )
+                })
         };
         Ok(match config.provider {
             TranslationProvider::Google => TextBackend::Google,
-            TranslationProvider::DeepL => TextBackend::DeepL(require_key(&config.deepl_api_key, "deepl_api_key")?),
-            TranslationProvider::Gemini => TextBackend::Gemini(require_key(&config.gemini_api_key, "gemini_api_key")?),
-            TranslationProvider::OpenAICompatible => TextBackend::OpenAICompatible(
-                require_key(&config.openai_api_key, "openai_api_key")?,
-            ),
+            TranslationProvider::DeepL => {
+                TextBackend::DeepL(require_key(&config.deepl_api_key, "deepl_api_key")?)
+            }
+            TranslationProvider::Gemini => {
+                TextBackend::Gemini(require_key(&config.gemini_api_key, "gemini_api_key")?)
+            }
+            TranslationProvider::OpenAICompatible => TextBackend::OpenAICompatible(require_key(
+                &config.openai_api_key,
+                "openai_api_key",
+            )?),
         })
     }
 
@@ -1047,53 +1319,122 @@ impl TranslatorService {
 
     fn route_error(&self, message: String, route: RequestRoute) -> String {
         let message = redact_secrets(&message);
-        let mut state = self.retry_state(route).lock().unwrap_or_else(|e| e.into_inner());
-        if state.ready() { state.fail(message.clone(), None, None); }
+        let mut state = self
+            .retry_state(route)
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if state.ready() {
+            state.fail(message.clone(), None, None);
+        }
         message
     }
 
-    async fn send_request(&self, request: reqwest::RequestBuilder, service: &str) -> Result<reqwest::Response, String> {
-        let route = if service.contains("Vision") || service == "Groq models" { RequestRoute::Vision } else { RequestRoute::Text };
+    async fn send_request(
+        &self,
+        request: reqwest::RequestBuilder,
+        service: &str,
+    ) -> Result<reqwest::Response, String> {
+        let route = if service.contains("Vision") || service == "Groq models" {
+            RequestRoute::Vision
+        } else {
+            RequestRoute::Text
+        };
         self.check_retry(route)?;
         let response = request.send().await.map_err(|error| {
             let message = redact_secrets(&format!("{service}: {error}"));
-            self.retry_state(route).lock().unwrap_or_else(|e| e.into_inner()).fail(message.clone(),
-                if error.is_builder() { Some(400) } else { None }, None);
+            self.retry_state(route)
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .fail(
+                    message.clone(),
+                    if error.is_builder() { Some(400) } else { None },
+                    None,
+                );
             message
         })?;
         let status = response.status();
+        // DeepL can retry this batch with less content. Other scenes and
+        // concurrent translations must continue using the same route.
+        if service == "DeepL" && status == reqwest::StatusCode::PAYLOAD_TOO_LARGE {
+            return Ok(response);
+        }
         if !status.is_success() {
-            let retry_after = response.headers().get(reqwest::header::RETRY_AFTER)
-                .and_then(|value| value.to_str().ok()).and_then(|value| retry_after_delay(value, SystemTime::now()));
+            let retry_after = response
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| retry_after_delay(value, SystemTime::now()));
             let body = response.text().await.unwrap_or_default();
             let message = redact_secrets(&format!("{service} HTTP {status}: {body}"));
-            self.retry_state(route).lock().unwrap_or_else(|e| e.into_inner()).fail(message.clone(), Some(status.as_u16()), retry_after);
+            self.retry_state(route)
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .fail(message.clone(), Some(status.as_u16()), retry_after);
             return Err(message);
         }
-        let mut state = self.retry_state(route).lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = self
+            .retry_state(route)
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         // A concurrent success must not erase a new error/cooldown from another request.
-        if state.ready() { *state = RetryState::default(); }
+        if state.ready() {
+            *state = RetryState::default();
+        }
         Ok(response)
     }
 
-    fn cache_key(&self, purpose: &str, text: &str, source: &str, target: &str, config: &AppConfig) -> String {
-        self.cache_key_with_context(purpose, text, source, target, config,
-            &self.translation_context(&[], config))
+    fn cache_key(
+        &self,
+        purpose: &str,
+        text: &str,
+        source: &str,
+        target: &str,
+        config: &AppConfig,
+    ) -> String {
+        self.cache_key_with_context(
+            purpose,
+            text,
+            source,
+            target,
+            config,
+            &self.translation_context(&[], config),
+        )
     }
 
     fn translation_context(&self, scene: &[String], config: &AppConfig) -> String {
         if config.provider == TranslationProvider::Google {
             // Google translates dialogue as text, not as LLM instructions.
             // Separate reference paragraphs from requested output explicitly.
-            return self.context.get_recent_history().into_iter().map(|(source, _)| source)
-                .chain(scene.iter().filter(|text| is_translatable_text(text)).cloned())
-                .collect::<Vec<_>>().join(GOOGLE_SEPARATOR);
+            return self
+                .context
+                .get_recent_history()
+                .into_iter()
+                .map(|(source, _)| source)
+                .chain(
+                    scene
+                        .iter()
+                        .filter(|text| is_translatable_text(text))
+                        .cloned(),
+                )
+                .collect::<Vec<_>>()
+                .join(GOOGLE_SEPARATOR);
         }
-        self.reference_context(scene, &config.target_lang,
-            matches!(config.provider, TranslationProvider::Gemini | TranslationProvider::OpenAICompatible))
+        self.reference_context(
+            scene,
+            &config.target_lang,
+            matches!(
+                config.provider,
+                TranslationProvider::Gemini | TranslationProvider::OpenAICompatible
+            ),
+        )
     }
 
-    fn reference_context(&self, scene: &[String], target_lang: &str, include_glossary: bool) -> String {
+    fn reference_context(
+        &self,
+        scene: &[String],
+        target_lang: &str,
+        include_glossary: bool,
+    ) -> String {
         let mut context = String::new();
         let history = self.context.format_history_context();
         if !history.is_empty() {
@@ -1101,7 +1442,10 @@ impl TranslatorService {
             context.push_str(&history);
             context.push('\n');
         }
-        let dialogue = scene.iter().filter(|text| is_translatable_text(text)).collect::<Vec<_>>();
+        let dialogue = scene
+            .iter()
+            .filter(|text| is_translatable_text(text))
+            .collect::<Vec<_>>();
         if dialogue.len() > 1 {
             context.push_str("Current screen dialogue in reading order (reference only):\n");
             for (index, text) in dialogue.iter().enumerate() {
@@ -1115,31 +1459,71 @@ impl TranslatorService {
         context
     }
 
-    fn cache_key_with_context(&self, purpose: &str, text: &str, source: &str, target: &str,
-                              config: &AppConfig, context: &str) -> String {
+    fn cache_key_with_context(
+        &self,
+        purpose: &str,
+        text: &str,
+        source: &str,
+        target: &str,
+        config: &AppConfig,
+        context: &str,
+    ) -> String {
         let (backend, model) = match config.provider {
             TranslationProvider::Google => ("google", ""),
             TranslationProvider::DeepL => ("deepl", ""),
             TranslationProvider::Gemini => ("gemini", GEMINI_MODEL),
-            TranslationProvider::OpenAICompatible =>
-                (config.openai_base_url.trim_end_matches('/'), config.openai_model.as_str()),
+            TranslationProvider::OpenAICompatible => (
+                config.openai_base_url.trim_end_matches('/'),
+                config.openai_model.as_str(),
+            ),
         };
         // A JSON tuple keeps text, model, endpoint, and history boundaries unambiguous.
         // Glossary changes also invalidate postprocessed Google/DeepL results.
-        serde_json::json!([purpose, backend, model, source, target, text, context,
-            self.context.format_glossary_context(target)]).to_string()
+        serde_json::json!([
+            purpose,
+            backend,
+            model,
+            source,
+            target,
+            text,
+            context,
+            self.context.format_glossary_context(target)
+        ])
+        .to_string()
     }
 
-    async fn validate_groq_vision_model(&self, base_url: &str, api_key: &str, model: &str) -> Result<(), String> {
+    async fn validate_groq_vision_model(
+        &self,
+        base_url: &str,
+        api_key: &str,
+        model: &str,
+    ) -> Result<(), String> {
         let key = serde_json::json!([base_url.trim_end_matches('/'), model, api_key]).to_string();
         let mut validated = self.validated_vision_models.lock().await;
-        if validated.contains(&key) { return Ok(()); }
-        let response = self.send_request(self.client.get(format!("{}/models", base_url.trim_end_matches('/')))
-            .bearer_auth(api_key), "Groq models").await?;
-        let body: serde_json::Value = response.json().await
+        if validated.contains(&key) {
+            return Ok(());
+        }
+        let response = self
+            .send_request(
+                self.client
+                    .get(format!("{}/models", base_url.trim_end_matches('/')))
+                    .bearer_auth(api_key),
+                "Groq models",
+            )
+            .await?;
+        let body: serde_json::Value = response
+            .json()
+            .await
             .map_err(|e| self.vision_error(format!("Groq models: {e}")))?;
-        if !body.get("data").and_then(|data| data.as_array()).is_some_and(|models|
-            models.iter().any(|item| item.get("id").and_then(|id| id.as_str()) == Some(model))) {
+        if !body
+            .get("data")
+            .and_then(|data| data.as_array())
+            .is_some_and(|models| {
+                models
+                    .iter()
+                    .any(|item| item.get("id").and_then(|id| id.as_str()) == Some(model))
+            })
+        {
             return Err(self.configuration_error(format!("Groq Vision: модель {model} отсутствует в списке доступных моделей; обновите openai_vision_model"), RequestRoute::Vision));
         }
         validated.insert(key);
@@ -1154,29 +1538,42 @@ impl TranslatorService {
         target_lang: &str,
         config: &AppConfig,
     ) -> Result<String, String> {
-        self.translate_provider_with_context(text, source_lang, target_lang, config,
-            &self.translation_context(&[], config)).await
+        self.translate_provider_with_context(
+            text,
+            source_lang,
+            target_lang,
+            config,
+            &self.translation_context(&[], config),
+        )
+        .await
     }
 
     async fn translate_provider_with_context(
-        &self, text: &str, source_lang: &str, target_lang: &str,
-        config: &AppConfig, context: &str,
+        &self,
+        text: &str,
+        source_lang: &str,
+        target_lang: &str,
+        config: &AppConfig,
+        context: &str,
     ) -> Result<String, String> {
         let clean = text.trim();
         if clean.is_empty() {
             return Ok(String::new());
         }
 
-        match self.text_backend(config)? {
-            TextBackend::Google => {
-                self.translate_google_segments(&[clean], context, source_lang, target_lang).await
-                    .map(|mut texts| texts.remove(0))
-            }
+        let result = match self.text_backend(config)? {
+            TextBackend::Google => self
+                .translate_google_segments(&[clean], context, source_lang, target_lang)
+                .await
+                .map(|mut texts| texts.remove(0)),
             TextBackend::DeepL(key) => {
-                self.translate_deepl(clean, source_lang, target_lang, key, context).await
+                return self
+                    .translate_deepl(clean, source_lang, target_lang, key, context)
+                    .await;
             }
             TextBackend::Gemini(key) => {
-                self.translate_gemini(clean, source_lang, target_lang, key, context).await
+                self.translate_gemini(clean, source_lang, target_lang, key, context)
+                    .await
             }
             TextBackend::OpenAICompatible(key) => {
                 self.translate_openai(
@@ -1190,30 +1587,53 @@ impl TranslatorService {
                 )
                 .await
             }
-        }
+        };
+        result.map_err(|message| self.translation_error(message))
     }
 
     async fn translate_google_segments(
-        &self, texts: &[&str], reference: &str, source: &str, target: &str,
+        &self,
+        texts: &[&str],
+        reference: &str,
+        source: &str,
+        target: &str,
     ) -> Result<Vec<String>, String> {
-        if texts.is_empty() { return Ok(Vec::new()); }
+        if texts.is_empty() {
+            return Ok(Vec::new());
+        }
         if texts.iter().any(|text| text.contains("[---]")) {
             return Err("Text contains the reserved translation separator".into());
         }
-        let mut paragraphs = reference.split(GOOGLE_SEPARATOR).filter(|text|
-            !text.is_empty() && !texts.contains(text)).map(str::to_owned).collect::<Vec<_>>();
+        let mut paragraphs = reference
+            .split(GOOGLE_SEPARATOR)
+            .filter(|text| !text.is_empty() && !texts.contains(text))
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
         // Bound reference size, preferring the most recent dialogue.
-        while paragraphs.iter().map(String::len).sum::<usize>() > 3000 { paragraphs.remove(0); }
+        while paragraphs.iter().map(String::len).sum::<usize>() > 3000 {
+            paragraphs.remove(0);
+        }
         let reference_count = paragraphs.len();
-        let prepared = texts.iter().map(|text| google_dialogue_input(text, source, target)).collect::<Vec<_>>();
+        let prepared = texts
+            .iter()
+            .map(|text| google_dialogue_input(text, source, target))
+            .collect::<Vec<_>>();
         paragraphs.extend(prepared.iter().map(|(text, _)| text.to_string()));
-        let result = self.translate_google(&paragraphs.join(GOOGLE_SEPARATOR), source, target).await?;
+        let result = self
+            .translate_google(&paragraphs.join(GOOGLE_SEPARATOR), source, target)
+            .await?;
         let pieces = result.split("[---]").map(str::trim).collect::<Vec<_>>();
         if pieces.len() != paragraphs.len() || pieces.iter().any(|text| text.is_empty()) {
-            return Err("Google did not preserve dialogue boundaries; reference text was not displayed".into());
+            return Err(
+                "Google did not preserve dialogue boundaries; reference text was not displayed"
+                    .into(),
+            );
         }
-        Ok(pieces[reference_count..].iter().zip(prepared).map(|(text, (_, repeats))|
-            restore_russian_stutter(text, repeats)).collect())
+        Ok(pieces[reference_count..]
+            .iter()
+            .zip(prepared)
+            .map(|(text, (_, repeats))| restore_russian_stutter(text, repeats))
+            .collect())
     }
 
     pub async fn translate_google(
@@ -1233,7 +1653,8 @@ impl TranslatorService {
         let url = self.google_endpoint.clone().unwrap_or(url);
         let body = format!("q={}", urlencode(&text));
 
-        let request = self.client
+        let request = self
+            .client
             .post(&url)
             .header("Content-Type", "application/x-www-form-urlencoded")
             .body(body);
@@ -1257,7 +1678,10 @@ impl TranslatorService {
             return Err("No translated text received from Google".to_string());
         }
 
-        nonempty_translation(&restore_russian_stutter(&translated_pieces.join(""), stutter_repeats), "Google")
+        nonempty_translation(
+            &restore_russian_stutter(&translated_pieces.join(""), stutter_repeats),
+            "Google",
+        )
     }
 
     pub async fn translate_deepl(
@@ -1288,27 +1712,116 @@ impl TranslatorService {
         api_key: &str,
         context: &str,
     ) -> Result<Vec<String>, String> {
-        if texts.is_empty() {
-            return Ok(Vec::new());
-        }
+        self.deepl_results(texts, source_lang, target_lang, api_key, context)
+            .await
+            .into_iter()
+            .collect()
+    }
 
-        // Filter out OCR garbage before calling DeepL API
-        let mut translatable_indices = Vec::new();
-        let mut translatable_texts = Vec::new();
-
-        for (i, &t) in texts.iter().enumerate() {
-            if is_translatable_text(t) {
-                translatable_indices.push(i);
-                translatable_texts.push(t);
+    async fn deepl_results(
+        &self,
+        texts: &[&str],
+        source_lang: &str,
+        target_lang: &str,
+        api_key: &str,
+        context: &str,
+    ) -> Vec<Result<String, String>> {
+        let mut results = vec![Ok(String::new()); texts.len()];
+        let mut translatable = Vec::new();
+        for (i, &text) in texts.iter().enumerate() {
+            if is_translatable_text(text) {
+                translatable.push((i, text));
             } else {
-                warn!("DeepL batch filter: skipping OCR garbage: {:?}", t);
+                results[i] = Ok(text.to_owned());
             }
         }
-
-        if translatable_texts.is_empty() {
-            return Ok(texts.iter().map(|s| s.to_string()).collect());
+        // Keep the full context when it fits. Bound oversized reference material
+        // independently so it cannot consume the entire budget on every batch.
+        let mut context = context;
+        while context.len() > DEEPL_BODY_LIMIT / 2 {
+            context = &context[context.ceil_char_boundary(context.len() / 2)..];
         }
+        let mut pending: Vec<_> = translatable
+            .chunks(DEEPL_BATCH_LIMIT)
+            .rev()
+            .map(|group| (group.to_vec(), context))
+            .collect();
+        while let Some((mut group, reference)) = pending.pop() {
+            let (first, text) = group[0];
+            if results[first].is_err() && group.len() == 1 {
+                continue;
+            }
+            let strings = group.iter().map(|(_, text)| *text).collect::<Vec<_>>();
+            match self
+                .send_deepl_group(&strings, source_lang, target_lang, api_key, reference)
+                .await
+            {
+                Ok(DeepLReply::Translated(values)) => {
+                    for ((idx, source), value) in group.into_iter().zip(values) {
+                        if let Ok(output) = &mut results[idx] {
+                            if !output.is_empty() && source.starts_with(char::is_whitespace) {
+                                output.push(' ');
+                            }
+                            output.push_str(&value);
+                        }
+                    }
+                }
+                Ok(
+                    size_error @ (DeepLReply::BodyExceedsLimit | DeepLReply::ServerRejectedSize),
+                ) => {
+                    if group.len() > 1 {
+                        let right = group.split_off(group.len() / 2);
+                        pending.push((right, reference));
+                        pending.push((group, reference));
+                    } else if !reference.is_empty() {
+                        pending.push((group, ""));
+                    } else if matches!(size_error, DeepLReply::ServerRejectedSize) {
+                        results[first] = Err(
+                            "DeepL HTTP 413: сервис отклонил размер блока без контекста".into(),
+                        );
+                    } else {
+                        let midpoint = text.ceil_char_boundary(text.len() / 2);
+                        let cut = text[..midpoint]
+                            .rfind(char::is_whitespace)
+                            .filter(|&pos| pos >= midpoint / 2 && pos > 0)
+                            .unwrap_or(midpoint);
+                        if cut == 0
+                            || cut == text.len()
+                            || text[..cut].trim().is_empty()
+                            || text[cut..].trim().is_empty()
+                        {
+                            results[first] =
+                                Err("DeepL HTTP 413: не удалось уместить текст в запрос".into());
+                        } else {
+                            pending.push((vec![(first, &text[cut..])], ""));
+                            pending.push((vec![(first, &text[..cut])], ""));
+                        }
+                    }
+                }
+                Err(message) if group.len() > 1 && self.automatic_retry_ready() => {
+                    // Malformed batch responses used to fall back to individual blocks.
+                    warn!("DeepL batch failed: {message}");
+                    pending.extend(group.into_iter().rev().map(|item| (vec![item], reference)));
+                }
+                Err(message) => {
+                    let error = self.translation_error(message);
+                    for (i, _) in group {
+                        results[i] = Err(error.clone());
+                    }
+                }
+            }
+        }
+        results
+    }
 
+    async fn send_deepl_group(
+        &self,
+        texts: &[&str],
+        source_lang: &str,
+        target_lang: &str,
+        api_key: &str,
+        context: &str,
+    ) -> Result<DeepLReply, String> {
         let endpoint = if api_key.ends_with(":fx") {
             "https://api-free.deepl.com/v2/translate"
         } else {
@@ -1316,7 +1829,7 @@ impl TranslatorService {
         };
 
         let mut body = serde_json::json!({
-            "text": translatable_texts,
+            "text": texts,
             "target_lang": deepl_target_lang(target_lang),
         });
 
@@ -1328,25 +1841,29 @@ impl TranslatorService {
             body["context"] = serde_json::json!(context);
         }
 
-        let request = self.client
+        let bytes = serde_json::to_vec(&body).map_err(|e| e.to_string())?;
+        if bytes.len() > DEEPL_BODY_LIMIT {
+            return Ok(DeepLReply::BodyExceedsLimit);
+        }
+        #[cfg(test)]
+        let endpoint = self.deepl_endpoint.as_deref().unwrap_or(endpoint);
+        let request = self
+            .client
             .post(endpoint)
             .header("Authorization", format!("DeepL-Auth-Key {}", api_key))
             .header("Content-Type", "application/json")
-            .json(&body);
+            .body(bytes);
         let resp = self.send_request(request, "DeepL").await?;
+        if resp.status() == reqwest::StatusCode::PAYLOAD_TOO_LARGE {
+            return Ok(DeepLReply::ServerRejectedSize);
+        }
 
         let body_str = resp
             .text()
             .await
             .map_err(|e| redact_secrets(&format!("DeepL response error: {:?}", e)))?;
 
-        let translations = parse_deepl_batch_response(&body_str, translatable_texts.len())?;
-        let mut result = texts.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        for (k, trans) in translations.into_iter().enumerate() {
-            let orig_idx = translatable_indices[k];
-            result[orig_idx] = trans;
-        }
-        Ok(result)
+        parse_deepl_batch_response(&body_str, texts.len()).map(DeepLReply::Translated)
     }
 
     pub async fn translate_gemini(
@@ -1381,9 +1898,7 @@ impl TranslatorService {
             }
         });
 
-        let request = self.client
-            .post(&url)
-            .json(&body);
+        let request = self.client.post(&url).json(&body);
         let resp = self.send_request(request, "Gemini").await?;
 
         let json: serde_json::Value = resp
@@ -1445,7 +1960,8 @@ impl TranslatorService {
             "temperature": 0.3
         });
 
-        let request = self.client
+        let request = self
+            .client
             .post(&endpoint)
             .timeout(std::time::Duration::from_secs(15))
             .header("Authorization", format!("Bearer {}", api_key))
@@ -1498,18 +2014,23 @@ impl TranslatorService {
         let result = if config.provider == TranslationProvider::Gemini
             && let Some(key) = &config.gemini_api_key
         {
-            self.translate_gemini_vision(&png_bytes, &config.target_lang, key, &roi, &context).await
+            self.translate_gemini_vision(&png_bytes, &config.target_lang, key, &roi, &context)
+                .await
         } else if config.provider == TranslationProvider::OpenAICompatible
             && let Some(key) = &config.openai_api_key
         {
-            self.translate_configured_openai_vision(&png_bytes, config, key, &roi, &context).await
+            self.translate_configured_openai_vision(&png_bytes, config, key, &roi, &context)
+                .await
         } else if let Some(key) = &config.gemini_api_key {
-            self.translate_gemini_vision(&png_bytes, &config.target_lang, key, &roi, &context).await
+            self.translate_gemini_vision(&png_bytes, &config.target_lang, key, &roi, &context)
+                .await
         } else if let Some(key) = &config.openai_api_key {
-            self.translate_configured_openai_vision(&png_bytes, config, key, &roi, &context).await
+            self.translate_configured_openai_vision(&png_bytes, config, key, &roi, &context)
+                .await
         } else {
             Err(self.configuration_error(
-                "Vision OCR fallback requires a configured Gemini or OpenAI/Groq API key".to_string(),
+                "Vision OCR fallback requires a configured Gemini or OpenAI/Groq API key"
+                    .to_string(),
                 RequestRoute::Vision,
             ))
         };
@@ -1518,26 +2039,42 @@ impl TranslatorService {
         // as local OCR. A rejected response must not partially change history.
         blocks.sort_by_key(|block| (block.rect.y, block.rect.x));
         for block in &mut blocks {
-            block.translated_text = nonempty_translation(&self.context.postprocess_for_target(
-                &clean_russian_punctuation(&block.translated_text), &config.target_lang), "Vision")
-                .map_err(|message| self.vision_error(message))?;
+            block.translated_text = nonempty_translation(
+                &self.context.postprocess_for_target(
+                    &clean_russian_punctuation(&block.translated_text),
+                    &config.target_lang,
+                ),
+                "Vision",
+            )
+            .map_err(|message| self.vision_error(message))?;
         }
         for block in &blocks {
-            self.context.record_translation(block.original_text.clone(), block.translated_text.clone());
+            self.context
+                .record_translation(block.original_text.clone(), block.translated_text.clone());
         }
         Ok(blocks)
     }
 
     async fn translate_configured_openai_vision(
-        &self, png: &[u8], config: &AppConfig, key: &str, roi: &ScreenRect, context: &str,
+        &self,
+        png: &[u8],
+        config: &AppConfig,
+        key: &str,
+        roi: &ScreenRect,
+        context: &str,
     ) -> Result<Vec<TranslationBlock>, String> {
-        let model = resolve_openai_vision_model(config.openai_vision_model.as_deref(),
-            &config.openai_base_url, &config.openai_model)
-            .map_err(|message| self.configuration_error(message, RequestRoute::Vision))?;
+        let model = resolve_openai_vision_model(
+            config.openai_vision_model.as_deref(),
+            &config.openai_base_url,
+            &config.openai_model,
+        )
+        .map_err(|message| self.configuration_error(message, RequestRoute::Vision))?;
         if is_groq_url(&config.openai_base_url) {
-            self.validate_groq_vision_model(&config.openai_base_url, key, model).await?;
+            self.validate_groq_vision_model(&config.openai_base_url, key, model)
+                .await?;
         }
-        self.translate_openai_vision(png, &config.target_lang, &config.openai_base_url, key, model, roi, context).await
+        self.translate_openai_vision(png, config, key, model, roi, context)
+            .await
     }
 
     async fn translate_gemini_vision(
@@ -1580,7 +2117,8 @@ impl TranslatorService {
             }]
         });
 
-        let request = self.client
+        let request = self
+            .client
             .post(&url)
             .timeout(std::time::Duration::from_secs(15))
             .json(&body);
@@ -1596,7 +2134,10 @@ impl TranslatorService {
             .and_then(|e| e.get("message"))
             .and_then(|m| m.as_str())
         {
-            return Err(redact_secrets(&format!("Gemini Vision API error: {}", err_msg)));
+            return Err(redact_secrets(&format!(
+                "Gemini Vision API error: {}",
+                err_msg
+            )));
         }
 
         let raw_text = json
@@ -1619,14 +2160,16 @@ impl TranslatorService {
     async fn translate_openai_vision(
         &self,
         png_bytes: &[u8],
-        target_lang: &str,
-        base_url: &str,
+        config: &AppConfig,
         api_key: &str,
         model: &str,
         roi: &ScreenRect,
         context: &str,
     ) -> Result<Vec<TranslationBlock>, String> {
-        let endpoint = format!("{}/chat/completions", base_url.trim_end_matches('/'));
+        let endpoint = format!(
+            "{}/chat/completions",
+            config.openai_base_url.trim_end_matches('/')
+        );
 
         let base64_image = encode_base64(png_bytes);
 
@@ -1634,7 +2177,7 @@ impl TranslatorService {
             "Detect all text bubbles and SFX in this image. Translate to {}. \
             Return ONLY a JSON array with format: [{{\"box_2d\": [ymin, xmin, ymax, xmax], \"original\": \"...\", \"translation\": \"...\"}}]. \
             Coordinates must be normalized 0..1000.",
-            target_lang
+            config.target_lang
         );
 
         let data_url = format!("data:image/png;base64,{}", base64_image);
@@ -1655,7 +2198,8 @@ impl TranslatorService {
             "temperature": 0.2
         });
 
-        let request = self.client
+        let request = self
+            .client
             .post(&endpoint)
             .timeout(std::time::Duration::from_secs(15))
             .header("Authorization", format!("Bearer {}", api_key))
@@ -1672,7 +2216,10 @@ impl TranslatorService {
             .and_then(|e| e.get("message"))
             .and_then(|m| m.as_str())
         {
-            return Err(redact_secrets(&format!("OpenAI Vision API error: {}", err_msg)));
+            return Err(redact_secrets(&format!(
+                "OpenAI Vision API error: {}",
+                err_msg
+            )));
         }
 
         let raw_text = json
@@ -1697,26 +2244,49 @@ impl TranslatorService {
         target_lang: &str,
         config: &AppConfig,
     ) -> Result<String, String> {
-        self.translate_text_with_history(text, source_lang, target_lang, config, true).await
+        self.translate_text_with_history(text, source_lang, target_lang, config, true)
+            .await
     }
 
     /// Translates cursor/menu context without treating a lookup as new dialogue.
     pub async fn translate_context(
-        &self, text: &str, source_lang: &str, target_lang: &str, config: &AppConfig,
+        &self,
+        text: &str,
+        source_lang: &str,
+        target_lang: &str,
+        config: &AppConfig,
     ) -> Result<String, String> {
-        self.translate_text_with_history(text, source_lang, target_lang, config, false).await
+        self.translate_text_with_history(text, source_lang, target_lang, config, false)
+            .await
     }
 
     pub async fn translate_context_in_scene(
-        &self, text: &str, blocks: &[OcrBlock], config: &AppConfig,
+        &self,
+        text: &str,
+        blocks: &[OcrBlock],
+        config: &AppConfig,
     ) -> Result<String, String> {
-        let scene = blocks.iter().map(|block| clean_ocr_noise(&block.text)).collect::<Vec<_>>();
-        self.translate_normalized_text_in_context(&clean_ocr_noise(text), &config.source_lang,
-            &config.target_lang, config, false, &self.translation_context(&scene, config)).await
+        let scene = blocks
+            .iter()
+            .map(|block| clean_ocr_noise(&block.text))
+            .collect::<Vec<_>>();
+        self.translate_normalized_text_in_context(
+            &clean_ocr_noise(text),
+            &config.source_lang,
+            &config.target_lang,
+            config,
+            false,
+            &self.translation_context(&scene, config),
+        )
+        .await
     }
 
     async fn translate_text_with_history(
-        &self, text: &str, source_lang: &str, target_lang: &str, config: &AppConfig,
+        &self,
+        text: &str,
+        source_lang: &str,
+        target_lang: &str,
+        config: &AppConfig,
         record_history: bool,
     ) -> Result<String, String> {
         if !is_translatable_text(text) {
@@ -1740,31 +2310,57 @@ impl TranslatorService {
         config: &AppConfig,
         record_history: bool,
     ) -> Result<String, String> {
-        self.translate_normalized_text_in_context(normalized, source_lang, target_lang, config,
-            record_history, &self.translation_context(&[], config)).await
+        self.translate_normalized_text_in_context(
+            normalized,
+            source_lang,
+            target_lang,
+            config,
+            record_history,
+            &self.translation_context(&[], config),
+        )
+        .await
     }
 
     async fn translate_normalized_text_in_context(
-        &self, normalized: &str, source_lang: &str, target_lang: &str,
-        config: &AppConfig, record_history: bool, context: &str,
+        &self,
+        normalized: &str,
+        source_lang: &str,
+        target_lang: &str,
+        config: &AppConfig,
+        record_history: bool,
+        context: &str,
     ) -> Result<String, String> {
         if normalized.is_empty() {
             return Ok(String::new());
         }
 
         self.validate_text_provider(config)?;
-        let cache_key = self.cache_key_with_context("translation", normalized, source_lang, target_lang, config, context);
+        let cache_key = self.cache_key_with_context(
+            "translation",
+            normalized,
+            source_lang,
+            target_lang,
+            config,
+            context,
+        );
         if let Some(cached) = self.cache.get(&cache_key) {
             if record_history {
-                self.context.record_translation(normalized.to_string(), cached.clone());
+                self.context
+                    .record_translation(normalized.to_string(), cached.clone());
             }
             return Ok(cached);
         }
 
         let preprocessed = self.context.preprocess(normalized);
         let raw = self
-            .translate_provider_with_context(preprocessed, source_lang, target_lang, config, context)
-            .await.map_err(|message| self.translation_error(message))?;
+            .translate_provider_with_context(
+                preprocessed,
+                source_lang,
+                target_lang,
+                config,
+                context,
+            )
+            .await?;
         let clean_ru = clean_russian_punctuation(&raw);
         let final_text = self.context.postprocess_for_target(&clean_ru, target_lang);
         let final_text = nonempty_translation(&final_text, "Translation")
@@ -1789,7 +2385,10 @@ impl TranslatorService {
     ) -> Result<WordDetails, String> {
         self.validate_text_provider(config)?;
         if !is_valid_dictionary_word(word) {
-            warn!("lookup_word_details: skipping non-dictionary token: {:?}", word);
+            warn!(
+                "lookup_word_details: skipping non-dictionary token: {:?}",
+                word
+            );
             return Ok(WordDetails {
                 primary: word.to_string(),
                 synonyms: Vec::new(),
@@ -1813,9 +2412,10 @@ impl TranslatorService {
         let cache_key = self.cache_key("dictionary", normalized, source_lang, target_lang, config);
 
         if let Some(cached_json) = self.cache.get(&cache_key)
-            && let Ok(details) = serde_json::from_str::<WordDetails>(&cached_json) {
+            && let Ok(details) = serde_json::from_str::<WordDetails>(&cached_json)
+        {
             return Ok(details);
-            }
+        }
 
         let mut details = if config.provider == TranslationProvider::Google {
             self.lookup_google_dict(normalized, source_lang, target_lang)
@@ -1825,29 +2425,13 @@ impl TranslatorService {
             WordDetails::default()
         };
 
-        let mut is_success = !details.primary.is_empty();
-
         if details.primary.is_empty() {
-            match self
+            details.primary = self
                 .translate_normalized_text(normalized, source_lang, target_lang, config, false)
-                .await
-            {
-                Ok(fallback_trans) => {
-                    details.primary = fallback_trans;
-                    is_success = true;
-                }
-                Err(e) => {
-                    warn!(
-                        "Translation fallback failed for word '{}': {}",
-                        normalized, e
-                    );
-                    details.primary = normalized.to_string();
-                    is_success = false;
-                }
-            }
+                .await?;
         }
 
-        if is_success && let Ok(serialized) = serde_json::to_string(&details) {
+        if let Ok(serialized) = serde_json::to_string(&details) {
             self.cache.insert(cache_key, serialized);
         }
 
@@ -1868,8 +2452,7 @@ impl TranslatorService {
             urlencode(word)
         );
 
-        let request = self.client
-            .get(&url);
+        let request = self.client.get(&url);
         let resp = self.send_request(request, "Google Dict").await?;
 
         let json: serde_json::Value = resp
@@ -1938,19 +2521,19 @@ impl TranslatorService {
                 .get("examples")
                 .and_then(|v| v.get("example"))
                 .and_then(|v| v.as_array())
-            {
-                for item in ex_obj {
-                    if let Some(txt) = item.get("text").and_then(|v| v.as_str()) {
-                        let clean_ex = strip_html_tags(txt).trim().to_string();
-                        if !clean_ex.is_empty() && !examples.contains(&clean_ex) {
-                            examples.push(clean_ex);
-                            if examples.len() >= 2 {
-                                break;
-                            }
+        {
+            for item in ex_obj {
+                if let Some(txt) = item.get("text").and_then(|v| v.as_str()) {
+                    let clean_ex = strip_html_tags(txt).trim().to_string();
+                    if !clean_ex.is_empty() && !examples.contains(&clean_ex) {
+                        examples.push(clean_ex);
+                        if examples.len() >= 2 {
+                            break;
                         }
                     }
                 }
             }
+        }
 
         if primary.trim().is_empty() {
             return Err("No translation found".to_string());
@@ -1965,17 +2548,24 @@ impl TranslatorService {
 
     /// Compatibility entry point; detailed errors are available to the HUD through the report.
     pub async fn translate_blocks(
-        &self, blocks: &[OcrBlock], config: &AppConfig,
+        &self,
+        blocks: &[OcrBlock],
+        config: &AppConfig,
     ) -> (Vec<TranslationBlock>, bool) {
         let report = self.translate_blocks_report(blocks, config).await;
         (report.blocks, report.errors.is_empty())
     }
 
     pub async fn translate_blocks_report(
-        &self, blocks: &[OcrBlock], config: &AppConfig,
+        &self,
+        blocks: &[OcrBlock],
+        config: &AppConfig,
     ) -> TranslationBatchReport {
         if blocks.is_empty() {
-            return TranslationBatchReport { blocks: Vec::new(), errors: Vec::new() };
+            return TranslationBatchReport {
+                blocks: Vec::new(),
+                errors: Vec::new(),
+            };
         }
         let backend = match self.text_backend(config) {
             Ok(backend) => backend,
@@ -1990,37 +2580,101 @@ impl TranslatorService {
         // Every block and retry sees the same complete scene, including cached
         // neighbours. Commit history only after all blocks finish successfully.
         let context = self.translation_context(&cleaned, config);
-        let keys: Vec<String> = cleaned.iter().map(|text|
-            self.cache_key_with_context("translation", text, &config.source_lang, &config.target_lang, config, &context)).collect();
-        let mut values: Vec<Option<String>> = cleaned.iter().zip(&keys).zip(blocks).map(|((text, key), block)| {
-            if is_translatable_text(text) { self.cache.get(key) } else { Some(block.text.clone()) }
-        }).collect();
-        let uncached: Vec<usize> = values.iter().enumerate().filter_map(|(i, value)| value.is_none().then_some(i)).collect();
+        let keys: Vec<String> = cleaned
+            .iter()
+            .map(|text| {
+                self.cache_key_with_context(
+                    "translation",
+                    text,
+                    &config.source_lang,
+                    &config.target_lang,
+                    config,
+                    &context,
+                )
+            })
+            .collect();
+        let mut values: Vec<Option<String>> = cleaned
+            .iter()
+            .zip(&keys)
+            .zip(blocks)
+            .map(|((text, key), block)| {
+                if is_translatable_text(text) {
+                    self.cache.get(key)
+                } else {
+                    Some(block.text.clone())
+                }
+            })
+            .collect();
+        let uncached: Vec<usize> = values
+            .iter()
+            .enumerate()
+            .filter_map(|(i, value)| value.is_none().then_some(i))
+            .collect();
         // A joined Google request can only restore a stutter at its first
         // position. Send stuttered blocks individually, including when they
         // follow another bubble or are the only uncached part of the scene.
         let batch_indices = if config.provider == TranslationProvider::Google {
-            google_batchable_indices(&uncached, &cleaned, &config.source_lang, &config.target_lang)
-        } else { uncached.clone() };
+            google_batchable_indices(
+                &uncached,
+                &cleaned,
+                &config.source_lang,
+                &config.target_lang,
+            )
+        } else {
+            uncached.clone()
+        };
         let texts: Vec<&str> = batch_indices.iter().map(|&i| cleaned[i].as_str()).collect();
         let mut errors = Vec::new();
+        let deepl_batch = matches!(backend, TextBackend::DeepL(_));
         let batch = if texts.len() > 1 && config.provider == TranslationProvider::Google {
-            Some(self.translate_google_segments(&texts, &context, &config.source_lang, &config.target_lang).await)
-        } else if texts.len() > 1 && let TextBackend::DeepL(key) = backend {
-            Some(self.translate_deepl_batch(&texts, &config.source_lang, &config.target_lang, key,
-                &context).await)
-        } else { None };
-        if let Some(Ok(translated)) = batch.as_ref()
-            && translated.len() == batch_indices.len() {
-            for (&i, text) in batch_indices.iter().zip(translated) {
-                let value = self.context.postprocess_for_target(&clean_russian_punctuation(text.trim()), &config.target_lang);
+            self.translate_google_segments(
+                &texts,
+                &context,
+                &config.source_lang,
+                &config.target_lang,
+            )
+            .await
+            .ok()
+            .map(|values| values.into_iter().map(Ok).collect())
+        } else if let TextBackend::DeepL(key) = backend {
+            Some(
+                self.deepl_results(
+                    &texts,
+                    &config.source_lang,
+                    &config.target_lang,
+                    key,
+                    &context,
+                )
+                .await,
+            )
+        } else {
+            None
+        };
+        if let Some(translated) = batch {
+            for (&i, item) in batch_indices.iter().zip(translated) {
+                let text = match item {
+                    Ok(text) => text,
+                    Err(message) => {
+                        errors.push(message);
+                        continue;
+                    }
+                };
+                let value = self.context.postprocess_for_target(
+                    &clean_russian_punctuation(text.trim()),
+                    &config.target_lang,
+                );
                 if !value.trim().is_empty() {
                     self.cache.insert(keys[i].clone(), value.clone());
                     values[i] = Some(value);
+                } else if deepl_batch {
+                    errors.push(self.translation_error("DeepL: empty translated text".into()));
                 }
             }
         }
-        let remaining = uncached.into_iter().filter(|&i| values[i].is_none()).collect::<Vec<_>>();
+        let remaining = uncached
+            .into_iter()
+            .filter(|&i| !deepl_batch && values[i].is_none())
+            .collect::<Vec<_>>();
         if !remaining.is_empty() {
             let mut tasks = tokio::task::JoinSet::new();
             let semaphore = Arc::new(tokio::sync::Semaphore::new(3));
@@ -2032,7 +2686,19 @@ impl TranslatorService {
                 let semaphore = semaphore.clone();
                 tasks.spawn(async move {
                     let _permit = semaphore.acquire().await.ok();
-                    (i, service.translate_normalized_text_in_context(&text, &cfg.source_lang, &cfg.target_lang, &cfg, false, &context).await)
+                    (
+                        i,
+                        service
+                            .translate_normalized_text_in_context(
+                                &text,
+                                &cfg.source_lang,
+                                &cfg.target_lang,
+                                &cfg,
+                                false,
+                                &context,
+                            )
+                            .await,
+                    )
                 });
             }
             while let Some(result) = tasks.join_next().await {
@@ -2040,11 +2706,14 @@ impl TranslatorService {
                     Ok((i, Ok(value))) => values[i] = Some(value),
                     Ok((i, Err(message))) => {
                         // The retry gate returns the original HTTP/network cause; do not hide it behind the source text.
-                        let message = self.translation_error(message);
-                        error!("Failed to translate block '{}': {}", blocks[i].text, message);
+                        error!(
+                            "Failed to translate block '{}': {}",
+                            blocks[i].text, message
+                        );
                         errors.push(message);
                     }
-                    Err(error) => errors.push(self.translation_error(format!("Translation task failed: {error}"))),
+                    Err(error) => errors
+                        .push(self.translation_error(format!("Translation task failed: {error}"))),
                 }
             }
         }
@@ -2054,21 +2723,27 @@ impl TranslatorService {
         let complete = errors.is_empty() && values.iter().all(Option::is_some);
         let mut translated_blocks = Vec::with_capacity(blocks.len());
         for (i, block) in blocks.iter().enumerate() {
-            if let Some(value) = &values[i] {
-                if complete && is_translatable_text(&cleaned[i]) {
-                    // Record actual dialogue order, including cached repetitions.
-                    self.context.record_translation(cleaned[i].clone(), value.clone());
-                }
+            if let Some(value) = &values[i]
+                && complete
+                && is_translatable_text(&cleaned[i])
+            {
+                // Record actual dialogue order, including cached repetitions.
+                self.context
+                    .record_translation(cleaned[i].clone(), value.clone());
             }
             translated_blocks.push(TranslationBlock {
                 original_text: block.text.clone(),
-                translated_text: values[i].take().unwrap_or_else(|| format!("[Err: {}]", block.text)),
+                translated_text: values[i]
+                    .take()
+                    .unwrap_or_else(|| format!("[Err: {}]", block.text)),
                 rect: block.rect,
             });
         }
-        TranslationBatchReport { blocks: translated_blocks, errors }
+        TranslationBatchReport {
+            blocks: translated_blocks,
+            errors,
+        }
     }
-
 }
 
 #[cfg(test)]
@@ -2078,33 +2753,64 @@ mod tests {
     #[test]
     fn google_prepares_comic_capitals_and_idioms_without_changing_identifiers_or_dictionary_case() {
         for (input, expected) in [
-            ("JUST LIKE YOU SAID, I HAD A HELL OF A FIGHT.", "Just like you said, I had a very tough fight."),
+            (
+                "JUST LIKE YOU SAID, I HAD A HELL OF A FIGHT.",
+                "Just like you said, I had a very tough fight.",
+            ),
             ("COME TO THINK OF IT...", "Now that I think about it..."),
             ("HELP US REACH THE US.", "Help US reach the US."),
-            ("THE UN SENT AN AI ROBOT WITH H1N1 TO ROOM A1B.", "The UN sent an AI robot with H1N1 to room A1B."),
+            (
+                "THE UN SENT AN AI ROBOT WITH H1N1 TO ROOM A1B.",
+                "The UN sent an AI robot with H1N1 to room A1B.",
+            ),
             ("I'LL GO. DON'T FOLLOW ME!", "I'll go. Don't follow me!"),
-            ("John has H1N1. iPhone is ready.", "John has H1N1. iPhone is ready."),
-            ("US", "US"), ("us", "us"), ("AI ROBOT", "AI ROBOT"),
+            (
+                "John has H1N1. iPhone is ready.",
+                "John has H1N1. iPhone is ready.",
+            ),
+            ("US", "US"),
+            ("us", "us"),
+            ("AI ROBOT", "AI ROBOT"),
             ("I had a hell of a party.", "I had a hell of a party."),
-            ("I didn't have a hell of a fight.", "I didn't have a very tough fight."),
+            (
+                "I didn't have a hell of a fight.",
+                "I didn't have a very tough fight.",
+            ),
         ] {
             assert_eq!(google_readable_input(input, "en", "ru"), expected);
             assert_eq!(google_readable_input(input, "de", "ru"), input);
             assert_eq!(google_readable_input(input, "en", "de"), input);
         }
-        assert_eq!(google_readable_input("COME TO THINK OF IT...\n[---]\nHELP US REACH THE US.", "en-US", "ru-RU"),
-            "Now that I think about it...\n[---]\nHelp US reach the US.");
+        assert_eq!(
+            google_readable_input(
+                "COME TO THINK OF IT...\n[---]\nHELP US REACH THE US.",
+                "en-US",
+                "ru-RU"
+            ),
+            "Now that I think about it...\n[---]\nHelp US reach the US."
+        );
     }
 
     #[tokio::test]
     async fn google_request_preparation_preserves_displayed_original_and_history() {
-        let (endpoint, server) = mock_responses(vec![(200, String::new(),
-            serde_json::json!({"sentences":[{"trans":"У меня был очень тяжёлый бой."}]}).to_string())]).await;
+        let (endpoint, server) = mock_responses(vec![(
+            200,
+            String::new(),
+            serde_json::json!({"sentences":[{"trans":"У меня был очень тяжёлый бой."}]})
+                .to_string(),
+        )])
+        .await;
         let mut service = TranslatorService::new();
         service.google_endpoint = Some(endpoint);
         let input = "I HAD A HELL OF A FIGHT.";
-        let blocks = [OcrBlock { text: input.into(), rect: ScreenRect::new(0, 0, 100, 20), lines: vec![] }];
-        let report = service.translate_blocks_report(&blocks, &AppConfig::default()).await;
+        let blocks = [OcrBlock {
+            text: input.into(),
+            rect: ScreenRect::new(0, 0, 100, 20),
+            lines: vec![],
+        }];
+        let report = service
+            .translate_blocks_report(&blocks, &AppConfig::default())
+            .await;
         assert!(report.errors.is_empty());
         assert_eq!(report.blocks[0].original_text, input);
         assert_eq!(service.context.get_recent_history()[0].0, input);
@@ -2116,16 +2822,40 @@ mod tests {
     #[test]
     fn vision_boxes_reject_invalid_coordinates_and_keep_valid_boxes_inside_negative_roi() {
         let roi = ScreenRect::new(-900, -400, 800, 600);
-        for coordinates in ["[-100,-100,2000,2000]", "[900,900,100,100]", "[0,1e100,100,1e100]",
-            "[0,0,0,100]", "[0,1000,100,1000]", "[0,0,100,1001]", "[0,0,100]", "null", "[0,0,100,\"100\"]"] {
-            let response = format!(r#"[{{"original":"Hello","translation":"Привет","box_2d":{coordinates}}}]"#);
-            assert!(parse_vision_blocks_json_with_box_2d(&response, &roi).is_err(), "{coordinates}");
+        for coordinates in [
+            "[-100,-100,2000,2000]",
+            "[900,900,100,100]",
+            "[0,1e100,100,1e100]",
+            "[0,0,0,100]",
+            "[0,1000,100,1000]",
+            "[0,0,100,1001]",
+            "[0,0,100]",
+            "null",
+            "[0,0,100,\"100\"]",
+        ] {
+            let response = format!(
+                r#"[{{"original":"Hello","translation":"Привет","box_2d":{coordinates}}}]"#
+            );
+            assert!(
+                parse_vision_blocks_json_with_box_2d(&response, &roi).is_err(),
+                "{coordinates}"
+            );
         }
-        assert!(parse_vision_blocks_json_with_box_2d(r#"[{"original":"Hello","translation":"Привет"}]"#, &roi).is_err());
-        for bounds in [ScreenRect::new(0, 0, 0, 600), ScreenRect::new(i32::MAX, 0, 800, 600)] {
+        assert!(
+            parse_vision_blocks_json_with_box_2d(
+                r#"[{"original":"Hello","translation":"Привет"}]"#,
+                &roi
+            )
+            .is_err()
+        );
+        for bounds in [
+            ScreenRect::new(0, 0, 0, 600),
+            ScreenRect::new(i32::MAX, 0, 800, 600),
+        ] {
             assert!(parse_vision_blocks_json_with_box_2d("[]", &bounds).is_err());
         }
-        let input = r#"[{"original":"Hello","translation":"Привет","box_2d":[999.99,999.99,1000,1000]}]"#;
+        let input =
+            r#"[{"original":"Hello","translation":"Привет","box_2d":[999.99,999.99,1000,1000]}]"#;
         let blocks = parse_vision_blocks_json_with_box_2d(input, &roi).unwrap();
         assert_eq!(blocks[0].rect, ScreenRect::new(-101, 199, 1, 1));
     }
@@ -2135,66 +2865,127 @@ mod tests {
         let valid = serde_json::json!([
             {"original":"Later dialogue", "translation":"Kayden", "box_2d":[500,0,1000,1000]},
             {"original":"Earlier dialogue", "translation":"20 EXP", "box_2d":[0,0,400,1000]},
-        ]).to_string();
+        ])
+        .to_string();
         let invalid = serde_json::json!([
             {"original":"Partial dialogue", "translation":"Valid", "box_2d":[0,0,100,100]},
             {"original":"Broken dialogue", "translation":"Invalid", "box_2d":[900,900,100,100]},
-        ]).to_string();
+        ])
+        .to_string();
         let (base_url, server) = mock_responses(vec![
             (200, String::new(), completion_response(&valid)),
             (200, String::new(), completion_response(&invalid)),
             (200, String::new(), completion_response("[]")),
-        ]).await;
+        ])
+        .await;
         let mut config = openai_config(base_url);
         // Vision may use a configured key even while Google handles local OCR.
         config.provider = TranslationProvider::Google;
         config.openai_vision_model = Some("mock-vision".into());
         let service = TranslatorService::with_history_size(5);
-        service.context.record_translation("He is my brother.".into(), "Он мой брат.".into());
-        service.context.add_glossary_term("Kayden", "Кайден", Some("Character name".into()));
-        let frame = CapturedFrame { bgra_bytes: vec![255; 16], width: 2, height: 2, offset_x: -10, offset_y: 0 };
-        let translated = service.translate_image_direct_vision(&frame, &config).await.unwrap();
-        assert_eq!(translated.iter().map(|block| block.translated_text.as_str()).collect::<Vec<_>>(), ["20 Опыт", "Кайден"]);
+        service
+            .context
+            .record_translation("He is my brother.".into(), "Он мой брат.".into());
+        service
+            .context
+            .add_glossary_term("Kayden", "Кайден", Some("Character name".into()));
+        let frame = CapturedFrame {
+            bgra_bytes: vec![255; 16],
+            width: 2,
+            height: 2,
+            offset_x: -10,
+            offset_y: 0,
+        };
+        let translated = service
+            .translate_image_direct_vision(&frame, &config)
+            .await
+            .unwrap();
+        assert_eq!(
+            translated
+                .iter()
+                .map(|block| block.translated_text.as_str())
+                .collect::<Vec<_>>(),
+            ["20 Опыт", "Кайден"]
+        );
         let history = service.context.get_recent_history();
-        assert_eq!(history.iter().map(|(source, _)| source.as_str()).collect::<Vec<_>>(),
-            ["He is my brother.", "Earlier dialogue", "Later dialogue"]);
-        assert!(service.translate_image_direct_vision(&frame, &config).await.is_err());
-        assert_eq!(service.context.get_recent_history(), history, "invalid scenes must not commit partial history");
+        assert_eq!(
+            history
+                .iter()
+                .map(|(source, _)| source.as_str())
+                .collect::<Vec<_>>(),
+            ["He is my brother.", "Earlier dialogue", "Later dialogue"]
+        );
+        assert!(
+            service
+                .translate_image_direct_vision(&frame, &config)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            service.context.get_recent_history(),
+            history,
+            "invalid scenes must not commit partial history"
+        );
         service.reset_retry();
-        assert!(service.translate_image_direct_vision(&frame, &config).await.unwrap().is_empty());
+        assert!(
+            service
+                .translate_image_direct_vision(&frame, &config)
+                .await
+                .unwrap()
+                .is_empty()
+        );
         assert_eq!(service.context.get_recent_history(), history);
         let requests = server.await.unwrap();
-        let body: serde_json::Value = serde_json::from_str(requests[0].split_once("\r\n\r\n").unwrap().1).unwrap();
+        let body: serde_json::Value =
+            serde_json::from_str(requests[0].split_once("\r\n\r\n").unwrap().1).unwrap();
         let context = body["messages"][0]["content"].as_str().unwrap();
         for expected in ["He is my brother.", "Kayden", "Кайден", "Character name"] {
             assert!(context.contains(expected), "{context}");
         }
     }
 
-    async fn mock_responses(responses: Vec<(u16, String, String)>) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+    async fn mock_responses(
+        responses: Vec<(u16, String, String)>,
+    ) -> (String, tokio::task::JoinHandle<Vec<String>>) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
         let task = tokio::spawn(async move {
             let mut requests = Vec::new();
             for (status, headers, body) in responses {
-                let (mut stream, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept()).await.unwrap().unwrap();
+                let (mut stream, _) =
+                    tokio::time::timeout(Duration::from_secs(5), listener.accept())
+                        .await
+                        .unwrap()
+                        .unwrap();
                 let mut request = Vec::new();
                 loop {
                     let mut buffer = [0u8; 4096];
-                    let read = tokio::time::timeout(Duration::from_secs(5), stream.read(&mut buffer)).await.unwrap().unwrap();
+                    let read =
+                        tokio::time::timeout(Duration::from_secs(5), stream.read(&mut buffer))
+                            .await
+                            .unwrap()
+                            .unwrap();
                     assert!(read > 0);
                     request.extend_from_slice(&buffer[..read]);
                     if let Some(end) = request.windows(4).position(|part| part == b"\r\n\r\n") {
                         let header = String::from_utf8_lossy(&request[..end]);
-                        let length: usize = header.lines().filter_map(|line| line.split_once(':'))
+                        let length: usize = header
+                            .lines()
+                            .filter_map(|line| line.split_once(':'))
                             .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
-                            .map(|(_, value)| value.trim().parse().unwrap()).unwrap_or(0);
-                        if request.len() >= end + 4 + length { break; }
+                            .map(|(_, value)| value.trim().parse().unwrap())
+                            .unwrap_or(0);
+                        if request.len() >= end + 4 + length {
+                            break;
+                        }
                     }
                 }
                 requests.push(String::from_utf8(request).unwrap());
-                let response = format!("HTTP/1.1 {status} Test\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n{headers}\r\n{body}", body.len());
+                let response = format!(
+                    "HTTP/1.1 {status} Test\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n{headers}\r\n{body}",
+                    body.len()
+                );
                 stream.write_all(response.as_bytes()).await.unwrap();
             }
             requests
@@ -2206,7 +2997,8 @@ mod tests {
         AppConfig {
             provider: TranslationProvider::OpenAICompatible,
             openai_api_key: Some("dummy-test-key".into()),
-            openai_base_url: base_url, openai_model: "mock-text-model".into(),
+            openai_base_url: base_url,
+            openai_model: "mock-text-model".into(),
             ..AppConfig::default()
         }
     }
@@ -2215,19 +3007,168 @@ mod tests {
         serde_json::json!({"choices":[{"message":{"content":text}}]}).to_string()
     }
 
+    fn deepl_response(translated: &[&str]) -> (u16, String, String) {
+        let translations = translated
+            .iter()
+            .map(|text| serde_json::json!({"text":text}))
+            .collect::<Vec<_>>();
+        (
+            200,
+            String::new(),
+            serde_json::json!({"translations": translations}).to_string(),
+        )
+    }
+
+    #[tokio::test]
+    async fn dictionary_reports_service_failure_and_accepts_a_genuine_unchanged_translation() {
+        let (url, server) = mock_responses(vec![
+            (503, String::new(), "offline".into()),
+            (200, String::new(), completion_response("Apple")),
+        ])
+        .await;
+        let service = TranslatorService::new();
+        let cfg = openai_config(url);
+        let error = service
+            .lookup_word_details("Apple", "en", "ru", &cfg)
+            .await
+            .unwrap_err();
+        assert!(error.contains("503"));
+        assert!(service.cache.inner.lock().unwrap().map.is_empty());
+        service.reset_retry();
+        assert_eq!(
+            service
+                .lookup_word_details("Apple", "en", "ru", &cfg)
+                .await
+                .unwrap()
+                .primary,
+            "Apple"
+        );
+        assert_eq!(server.await.unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn deepl_splits_escaped_utf8_and_preserves_every_source_character() {
+        let (endpoint, server) = mock_responses(vec![
+            deepl_response(&["first"]),
+            deepl_response(&["second"]),
+        ])
+        .await;
+        let mut service = TranslatorService::new();
+        service.deepl_endpoint = Some(endpoint);
+        // Raw text fits, while JSON quoting, UTF-8 and the context exceed the limit.
+        let text = "漢\"".repeat(28_000);
+        let context = "prior dialogue".repeat(3_000);
+        let values = service
+            .translate_deepl_batch(&[&text], "auto", "en", "test", &context)
+            .await
+            .unwrap();
+        assert_eq!(values, ["firstsecond"]);
+        let mut reconstructed = String::new();
+        for request in server.await.unwrap() {
+            let (_, body) = request.split_once("\r\n\r\n").unwrap();
+            assert!(body.len() <= DEEPL_BODY_LIMIT);
+            let json: serde_json::Value = serde_json::from_str(body).unwrap();
+            reconstructed.push_str(json["text"][0].as_str().unwrap());
+        }
+        assert_eq!(reconstructed, text);
+    }
+
+    #[tokio::test]
+    async fn deepl_reduces_rejected_batches_without_pausing_later_scenes() {
+        let (endpoint, server) = mock_responses(vec![
+            (413, String::new(), String::new()),
+            deepl_response(&["Первый"]),
+            deepl_response(&["Второй"]),
+            deepl_response(&["Третий"]),
+        ])
+        .await;
+        let mut service = TranslatorService::new();
+        service.deepl_endpoint = Some(endpoint);
+        let cfg = AppConfig {
+            provider: TranslationProvider::DeepL,
+            deepl_api_key: Some("test".into()),
+            ..Default::default()
+        };
+        let block = |text: &str| OcrBlock {
+            text: text.into(),
+            rect: ScreenRect::new(0, 0, 100, 20),
+            lines: vec![],
+        };
+        let report = service
+            .translate_blocks_report(&[block("First"), block("Second")], &cfg)
+            .await;
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!(
+            report
+                .blocks
+                .iter()
+                .map(|b| b.translated_text.as_str())
+                .collect::<Vec<_>>(),
+            ["Первый", "Второй"]
+        );
+        assert!(service.automatic_retry_ready());
+        assert_eq!(
+            service
+                .translate_text("Third", "en", "ru", &cfg)
+                .await
+                .unwrap(),
+            "Третий"
+        );
+        assert_eq!(server.await.unwrap().len(), 4);
+    }
+
+    #[tokio::test]
+    async fn deepl_limits_remote_413_retries_and_keeps_later_blocks_available() {
+        let (endpoint, server) = mock_responses(vec![
+            (413, String::new(), String::new()),
+            (413, String::new(), String::new()),
+            deepl_response(&["Следующий"]),
+        ])
+        .await;
+        let mut service = TranslatorService::new();
+        service.deepl_endpoint = Some(endpoint);
+        let failed = service
+            .translate_deepl("Rejected sentence", "en", "ru", "test", "Prior dialogue")
+            .await
+            .unwrap_err();
+        assert!(failed.contains("413"));
+        assert!(service.automatic_retry_ready());
+        let next = service
+            .translate_deepl("Next", "en", "ru", "test", "")
+            .await
+            .unwrap();
+        assert_eq!(next, "Следующий");
+        let requests = server.await.unwrap();
+        assert_eq!(requests.len(), 3);
+        assert!(requests[0].contains("Prior dialogue"));
+        assert!(!requests[1].contains("Prior dialogue"));
+        assert!(requests[1].contains("Rejected sentence"));
+    }
+
     #[tokio::test]
     async fn regression_empty_completion_is_retried_without_caching_or_history() {
         let (base_url, server) = mock_responses(vec![
             (200, String::new(), completion_response(" \n\t")),
-            (200, String::new(), completion_response("A valid translation")),
-        ]).await;
+            (
+                200,
+                String::new(),
+                completion_response("A valid translation"),
+            ),
+        ])
+        .await;
         let config = openai_config(base_url);
         let service = TranslatorService::with_history_size(5);
         let blocks = vec![OcrBlock {
-            text: "A real dialogue line".into(), rect: ScreenRect::new(0, 0, 100, 20), lines: vec![],
+            text: "A real dialogue line".into(),
+            rect: ScreenRect::new(0, 0, 100, 20),
+            lines: vec![],
         }];
         let failed = service.translate_blocks_report(&blocks, &config).await;
-        assert_eq!(failed.errors.len(), 1, "empty output must not mark a scene complete");
+        assert_eq!(
+            failed.errors.len(),
+            1,
+            "empty output must not mark a scene complete"
+        );
         assert!(service.cache.inner.lock().unwrap().map.is_empty());
         assert!(service.context.get_recent_history().is_empty());
         assert!(!service.automatic_retry_ready());
@@ -2235,24 +3176,36 @@ mod tests {
         let recovered = service.translate_blocks_report(&blocks, &config).await;
         assert!(recovered.errors.is_empty());
         assert_eq!(recovered.blocks[0].translated_text, "A valid translation");
-        assert_eq!(service.context.get_recent_history(),
-            vec![("A real dialogue line".into(), "A valid translation".into())]);
+        assert_eq!(
+            service.context.get_recent_history(),
+            vec![("A real dialogue line".into(), "A valid translation".into())]
+        );
         assert_eq!(server.await.unwrap().len(), 2);
     }
 
     #[tokio::test]
     async fn regression_google_rejects_whitespace_translation() {
-        let (endpoint, server) = mock_responses(vec![(200, String::new(),
-            serde_json::json!({"sentences":[{"trans":" \n "}]}).to_string())]).await;
+        let (endpoint, server) = mock_responses(vec![(
+            200,
+            String::new(),
+            serde_json::json!({"sentences":[{"trans":" \n "}]}).to_string(),
+        )])
+        .await;
         let mut service = TranslatorService::new();
         service.google_endpoint = Some(endpoint);
-        assert!(service.translate_google("Hello world", "en", "ru").await.is_err());
+        assert!(
+            service
+                .translate_google("Hello world", "en", "ru")
+                .await
+                .is_err()
+        );
         assert_eq!(server.await.unwrap().len(), 1);
     }
 
     #[test]
     fn regression_deepl_rejects_an_empty_item_in_a_successful_batch() {
-        let body = serde_json::json!({"translations":[{"text":"Valid"},{"text":" \n "}]}).to_string();
+        let body =
+            serde_json::json!({"translations":[{"text":"Valid"},{"text":" \n "}]}).to_string();
         assert!(parse_deepl_batch_response(&body, 2).is_err());
     }
 
@@ -2262,11 +3215,16 @@ mod tests {
         let text = "100 EXP, 20 ATK, 10 DEF, Lv 5, HP, MP, NPC";
         assert_eq!(service.context.postprocess_for_target(text, "de"), text);
         assert_eq!(service.context.postprocess_for_target(text, "en"), text);
-        assert_eq!(service.context.postprocess_for_target(text, "RU"),
-            "100 Опыт, 20 АТК, 10 ЗАЩ, Ур. 5, HP, MP, NPC");
-        let mut config = AppConfig { provider: TranslationProvider::OpenAICompatible,
-            openai_api_key: Some("dummy-test-key".into()), target_lang: "de".into(),
-            ..AppConfig::default() };
+        assert_eq!(
+            service.context.postprocess_for_target(text, "RU"),
+            "100 Опыт, 20 АТК, 10 ЗАЩ, Ур. 5, HP, MP, NPC"
+        );
+        let mut config = AppConfig {
+            provider: TranslationProvider::OpenAICompatible,
+            openai_api_key: Some("dummy-test-key".into()),
+            target_lang: "de".into(),
+            ..AppConfig::default()
+        };
         let context = service.translation_context(&[], &config);
         for russian in ["Опыт", "АТК", "ЗАЩ", "Ур."] {
             assert!(!context.contains(russian));
@@ -2274,11 +3232,23 @@ mod tests {
         assert!(context.contains("Health points"));
         config.target_lang = "ru".into();
         assert!(service.translation_context(&[], &config).contains("Опыт"));
-        service.context.add_glossary_term("EXP", "XP", Some("Custom terminology".into()));
-        assert_eq!(service.context.postprocess_for_target("100 EXP", "de"), "100 XP");
-        assert_eq!(service.context.postprocess_for_target("100 EXP", "ru"), "100 XP");
+        service
+            .context
+            .add_glossary_term("EXP", "XP", Some("Custom terminology".into()));
+        assert_eq!(
+            service.context.postprocess_for_target("100 EXP", "de"),
+            "100 XP"
+        );
+        assert_eq!(
+            service.context.postprocess_for_target("100 EXP", "ru"),
+            "100 XP"
+        );
         config.target_lang = "de".into();
-        assert!(service.translation_context(&[], &config).contains("Custom terminology"));
+        assert!(
+            service
+                .translation_context(&[], &config)
+                .contains("Custom terminology")
+        );
     }
 
     #[tokio::test]
@@ -2286,15 +3256,28 @@ mod tests {
         let (base_url, server) = mock_responses(vec![
             (200, String::new(), completion_response("100 EXP, 20 ATK")),
             (200, String::new(), completion_response("Lv 5")),
-        ]).await;
+        ])
+        .await;
         let mut config = openai_config(base_url);
         config.target_lang = "de".into();
         let service = TranslatorService::new();
-        assert_eq!(service.translate_text("Game stats", "en", "de", &config).await.unwrap(),
-            "100 EXP, 20 ATK");
-        let report = service.translate_blocks_report(&[OcrBlock {
-            text: "Game level".into(), rect: ScreenRect::new(0, 0, 100, 20), lines: vec![],
-        }], &config).await;
+        assert_eq!(
+            service
+                .translate_text("Game stats", "en", "de", &config)
+                .await
+                .unwrap(),
+            "100 EXP, 20 ATK"
+        );
+        let report = service
+            .translate_blocks_report(
+                &[OcrBlock {
+                    text: "Game level".into(),
+                    rect: ScreenRect::new(0, 0, 100, 20),
+                    lines: vec![],
+                }],
+                &config,
+            )
+            .await;
         assert!(report.errors.is_empty());
         assert_eq!(report.blocks[0].translated_text, "Lv 5");
         assert_eq!(server.await.unwrap().len(), 2);
@@ -2303,29 +3286,58 @@ mod tests {
     #[test]
     fn regression_vision_rejects_missing_translation_for_detected_dialogue() {
         let roi = ScreenRect::new(0, 0, 100, 100);
-        assert!(parse_vision_blocks_json_with_box_2d(
-            r#"[{"original":"Hello world","translation":" "}]"#, &roi).is_err());
-        assert!(parse_vision_blocks_json_with_box_2d("[]", &roi).unwrap().is_empty());
+        assert!(
+            parse_vision_blocks_json_with_box_2d(
+                r#"[{"original":"Hello world","translation":" "}]"#,
+                &roi
+            )
+            .is_err()
+        );
+        assert!(
+            parse_vision_blocks_json_with_box_2d("[]", &roi)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[tokio::test]
     async fn google_reference_is_translated_but_never_displayed_or_recorded_by_cursor() {
         let reply = |text: &str| serde_json::json!({"sentences":[{"trans":text}]}).to_string();
         let (endpoint, server) = mock_responses(vec![
-            (200, String::new(), reply("Предыдущая реплика\n[---]\nСоседняя реплика\n[---]\nОн узнал?!")),
+            (
+                200,
+                String::new(),
+                reply("Предыдущая реплика\n[---]\nСоседняя реплика\n[---]\nОн узнал?!"),
+            ),
             (200, String::new(), reply("Ответ без разделителей")),
-        ]).await;
+        ])
+        .await;
         let mut service = TranslatorService::new();
         service.google_endpoint = Some(endpoint);
-        service.context.record_translation("Previous dialogue".into(), "Предыдущая реплика".into());
+        service
+            .context
+            .record_translation("Previous dialogue".into(), "Предыдущая реплика".into());
         let before = service.context.get_recent_history();
-        let blocks = ["Neighbour dialogue", "D-Did he find out?!"].into_iter().map(|text| OcrBlock {
-            text: text.into(), rect: ScreenRect::new(0, 0, 10, 10), lines: vec![],
-        }).collect::<Vec<_>>();
-        let text = service.translate_context_in_scene("D-Did he find out?!", &blocks, &AppConfig::default()).await.unwrap();
+        let blocks = ["Neighbour dialogue", "D-Did he find out?!"]
+            .into_iter()
+            .map(|text| OcrBlock {
+                text: text.into(),
+                rect: ScreenRect::new(0, 0, 10, 10),
+                lines: vec![],
+            })
+            .collect::<Vec<_>>();
+        let text = service
+            .translate_context_in_scene("D-Did he find out?!", &blocks, &AppConfig::default())
+            .await
+            .unwrap();
         assert_eq!(text, "О-он узнал?!");
         assert_eq!(service.context.get_recent_history(), before);
-        assert!(service.translate_google_segments(&["Other target"], "Reference", "en", "ru").await.is_err());
+        assert!(
+            service
+                .translate_google_segments(&["Other target"], "Reference", "en", "ru")
+                .await
+                .is_err()
+        );
         let requests = server.await.unwrap();
         assert!(requests[0].contains("Previous%20dialogue"));
         assert!(requests[0].contains("Neighbour%20dialogue"));
@@ -2338,24 +3350,67 @@ mod tests {
     async fn live_google_supplied_manhwa_translation_report() {
         let service = TranslatorService::with_history_size(5);
         let config = AppConfig::default();
-        let cases: serde_json::Value = serde_json::from_str(include_str!("../../tests/fixtures/ocr/corpus.json")).unwrap();
+        let cases: serde_json::Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/ocr/corpus.json")).unwrap();
         let mut report = Vec::new();
         let mut quality_errors = Vec::new();
-        for case in cases.as_array().unwrap().iter().filter(|case| case["file"].as_str().unwrap().starts_with("manhwa_")) {
-            let blocks = case["blocks"].as_array().unwrap().iter().enumerate().map(|(i, text)| OcrBlock {
-                text: text.as_str().unwrap().into(), rect: ScreenRect::new(0, i as i32 * 30, 200, 20), lines: vec![],
-            }).collect::<Vec<_>>();
+        for case in cases
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|case| case["file"].as_str().unwrap().starts_with("manhwa_"))
+        {
+            let blocks = case["blocks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .enumerate()
+                .map(|(i, text)| OcrBlock {
+                    text: text.as_str().unwrap().into(),
+                    rect: ScreenRect::new(0, i as i32 * 30, 200, 20),
+                    lines: vec![],
+                })
+                .collect::<Vec<_>>();
             let result = service.translate_blocks_report(&blocks, &config).await;
-            assert!(result.errors.is_empty(), "{}: {:?}", case["file"], result.errors);
-            assert_eq!(result.blocks.len(), blocks.len(), "each bubble must retain its own translation");
-            assert!(result.blocks.iter().zip(&blocks).all(|(translated, original)| translated.original_text == original.text));
-            quality_errors.extend(google_semantic_errors(case["file"].as_str().unwrap(),
-                &result.blocks.iter().map(|block| block.translated_text.as_str()).collect::<Vec<_>>()));
+            assert!(
+                result.errors.is_empty(),
+                "{}: {:?}",
+                case["file"],
+                result.errors
+            );
+            assert_eq!(
+                result.blocks.len(),
+                blocks.len(),
+                "each bubble must retain its own translation"
+            );
+            assert!(
+                result
+                    .blocks
+                    .iter()
+                    .zip(&blocks)
+                    .all(|(translated, original)| translated.original_text == original.text)
+            );
+            quality_errors.extend(google_semantic_errors(
+                case["file"].as_str().unwrap(),
+                &result
+                    .blocks
+                    .iter()
+                    .map(|block| block.translated_text.as_str())
+                    .collect::<Vec<_>>(),
+            ));
             report.push(serde_json::json!({"file":case["file"], "translations":result.blocks.iter().map(|b|
                 serde_json::json!({"original":b.original_text,"translation":b.translated_text})).collect::<Vec<_>>()}));
         }
-        std::fs::write("target/manhwa-google-translations.json", serde_json::to_string_pretty(&report).unwrap()).unwrap();
-        std::fs::write("target/google-semantic-errors.json", serde_json::to_string_pretty(&quality_errors).unwrap()).unwrap();
+        std::fs::write(
+            "target/manhwa-google-translations.json",
+            serde_json::to_string_pretty(&report).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            "target/google-semantic-errors.json",
+            serde_json::to_string_pretty(&quality_errors).unwrap(),
+        )
+        .unwrap();
         assert_eq!(report.len(), 17);
         assert!(quality_errors.is_empty(), "{}", quality_errors.join("\n"));
     }
@@ -2364,9 +3419,16 @@ mod tests {
     // These catch the audited polarity, idiom, place, and reflection failures.
     fn google_semantic_errors(file: &str, translations: &[&str]) -> Vec<String> {
         let rules: serde_json::Value = serde_json::from_str(include_str!(
-            "../../tests/fixtures/translation/google-en-ru.json")).unwrap();
+            "../../tests/fixtures/translation/google-en-ru.json"
+        ))
+        .unwrap();
         let mut errors = Vec::new();
-        for rule in rules.as_array().unwrap().iter().filter(|rule| rule["file"] == file) {
+        for rule in rules
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|rule| rule["file"] == file)
+        {
             let index = rule["block"].as_u64().unwrap() as usize;
             let Some(text) = translations.get(index) else {
                 errors.push(format!("{file}: missing block {index}"));
@@ -2374,13 +3436,22 @@ mod tests {
             };
             let lower = text.to_lowercase();
             for alternatives in rule["required_any"].as_array().unwrap() {
-                if !alternatives.as_array().unwrap().iter().any(|word| lower.contains(word.as_str().unwrap())) {
-                    errors.push(format!("{file} block {index}: missing meaning {alternatives}: {text}"));
+                if !alternatives
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|word| lower.contains(word.as_str().unwrap()))
+                {
+                    errors.push(format!(
+                        "{file} block {index}: missing meaning {alternatives}: {text}"
+                    ));
                 }
             }
             for forbidden in rule["forbidden"].as_array().unwrap() {
                 if lower.contains(forbidden.as_str().unwrap()) {
-                    errors.push(format!("{file} block {index}: incorrect wording {forbidden}: {text}"));
+                    errors.push(format!(
+                        "{file} block {index}: incorrect wording {forbidden}: {text}"
+                    ));
                 }
             }
         }
@@ -2390,10 +3461,26 @@ mod tests {
     #[test]
     fn semantic_translation_gate_rejects_audited_failures_and_accepts_alternative_wording() {
         for (file, bad, good) in [
-            ("manhwa_08.png", "У МЕНЯ АДАЯ ПОРАДА.", "Как ты и сказал, у меня был очень тяжёлый бой."),
-            ("manhwa_08.png", "Как ты и сказал, я ужасно поссорился.", "Это была трудная битва."),
-            ("manhwa_11.png", "Я СПАСЛА ЕГО ОТ ГОДА И ОТПРАВИЛА В ВЕРАМОНТЕ.", "Я спас его из плена и отправил в Верамонте."),
-            ("manhwa_17.png", "ПОДУМАЙТЕ ОБ ЭТОМ...", "Теперь, когда я думаю об этом..."),
+            (
+                "manhwa_08.png",
+                "У МЕНЯ АДАЯ ПОРАДА.",
+                "Как ты и сказал, у меня был очень тяжёлый бой.",
+            ),
+            (
+                "manhwa_08.png",
+                "Как ты и сказал, я ужасно поссорился.",
+                "Это была трудная битва.",
+            ),
+            (
+                "manhwa_11.png",
+                "Я СПАСЛА ЕГО ОТ ГОДА И ОТПРАВИЛА В ВЕРАМОНТЕ.",
+                "Я спас его из плена и отправил в Верамонте.",
+            ),
+            (
+                "manhwa_17.png",
+                "ПОДУМАЙТЕ ОБ ЭТОМ...",
+                "Теперь, когда я думаю об этом...",
+            ),
         ] {
             assert!(!google_semantic_errors(file, &[bad]).is_empty());
             assert!(google_semantic_errors(file, &[good]).is_empty());
@@ -2402,40 +3489,93 @@ mod tests {
 
     #[tokio::test]
     async fn scene_context_and_glossary_reach_requests_and_scope_cached_translations() {
-        let responses = (0..6).map(|i| (200, String::new(), completion_response(&format!("Result {i}")))).collect();
+        let responses = (0..6)
+            .map(|i| {
+                (
+                    200,
+                    String::new(),
+                    completion_response(&format!("Result {i}")),
+                )
+            })
+            .collect();
         let (base_url, server) = mock_responses(responses).await;
         let config = openai_config(base_url);
         // Disable history to isolate scene and glossary cache invalidation.
         let service = TranslatorService::with_history_size(0);
-        service.context.add_glossary_term("Lyra", "Лира", Some("A female character".into()));
-        let scene = |speaker: &str| [speaker, "I am ready."].into_iter().enumerate().map(|(i, text)| OcrBlock {
-            text: text.into(), rect: ScreenRect::new(0, i as i32 * 30, 150, 20), lines: vec![],
-        }).collect::<Vec<_>>();
-        let first = service.translate_blocks_report(&scene("Lyra is my sister."), &config).await;
+        service
+            .context
+            .add_glossary_term("Lyra", "Лира", Some("A female character".into()));
+        let scene = |speaker: &str| {
+            [speaker, "I am ready."]
+                .into_iter()
+                .enumerate()
+                .map(|(i, text)| OcrBlock {
+                    text: text.into(),
+                    rect: ScreenRect::new(0, i as i32 * 30, 150, 20),
+                    lines: vec![],
+                })
+                .collect::<Vec<_>>()
+        };
+        let first = service
+            .translate_blocks_report(&scene("Lyra is my sister."), &config)
+            .await;
         assert!(first.errors.is_empty());
         let second_scene = scene("Lyra is the captain.");
-        let second = service.translate_blocks_report(&second_scene, &config).await;
+        let second = service
+            .translate_blocks_report(&second_scene, &config)
+            .await;
         assert!(second.errors.is_empty());
-        assert_ne!(first.blocks[1].translated_text, second.blocks[1].translated_text);
-        let cached = service.translate_blocks_report(&second_scene, &config).await;
-        assert_eq!(cached.blocks[1].translated_text, second.blocks[1].translated_text);
-        service.context.add_glossary_term("Lyra", "Лайра", Some("A female captain".into()));
-        let changed_glossary = service.translate_blocks_report(&second_scene, &config).await;
+        assert_ne!(
+            first.blocks[1].translated_text,
+            second.blocks[1].translated_text
+        );
+        let cached = service
+            .translate_blocks_report(&second_scene, &config)
+            .await;
+        assert_eq!(
+            cached.blocks[1].translated_text,
+            second.blocks[1].translated_text
+        );
+        service
+            .context
+            .add_glossary_term("Lyra", "Лайра", Some("A female captain".into()));
+        let changed_glossary = service
+            .translate_blocks_report(&second_scene, &config)
+            .await;
         assert!(changed_glossary.errors.is_empty());
-        assert_ne!(changed_glossary.blocks[1].translated_text, second.blocks[1].translated_text);
+        assert_ne!(
+            changed_glossary.blocks[1].translated_text,
+            second.blocks[1].translated_text
+        );
         assert!(service.context.get_recent_history().is_empty());
 
         let requests = server.await.unwrap();
-        assert_eq!(requests.len(), 6, "only identical scene/glossary snapshots may reuse the cache");
+        assert_eq!(
+            requests.len(),
+            6,
+            "only identical scene/glossary snapshots may reuse the cache"
+        );
         for (i, request) in requests.iter().enumerate() {
-            let body: serde_json::Value = serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+            let body: serde_json::Value =
+                serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
             let prompt = body["messages"][0]["content"].as_str().unwrap();
-            let speaker = if i < 2 { "Lyra is my sister." } else { "Lyra is the captain." };
+            let speaker = if i < 2 {
+                "Lyra is my sister."
+            } else {
+                "Lyra is the captain."
+            };
             assert!(prompt.contains(&format!("1. {speaker}\n2. I am ready.")));
             assert!(prompt.contains(if i < 4 { "Лира" } else { "Лайра" }));
-            assert!(prompt.contains(if i < 4 { "A female character" } else { "A female captain" }));
+            assert!(prompt.contains(if i < 4 {
+                "A female character"
+            } else {
+                "A female captain"
+            }));
             let requested = body["messages"][1]["content"].as_str().unwrap();
-            assert!(requested == speaker || requested == "I am ready.", "only one block is requested");
+            assert!(
+                requested == speaker || requested == "I am ready.",
+                "only one block is requested"
+            );
         }
     }
 
@@ -2445,18 +3585,43 @@ mod tests {
         let config = AppConfig::default();
         let scene = vec!["Lyra is my sister.".into(), "I am ready.".into()];
         let key = service.cache_key("translation", "I am ready.", "en", "ru", &config);
-        service.context.record_translation("Earlier dialogue".into(), "Ранее".into());
+        service
+            .context
+            .record_translation("Earlier dialogue".into(), "Ранее".into());
         let context = service.translation_context(&scene, &config);
-        assert_ne!(key, service.cache_key_with_context("translation", "I am ready.", "en", "ru", &config, &context));
-        service.context.add_glossary_term("Lyra", "Лира", Some("A female character".into()));
-        assert_ne!(key, service.cache_key("translation", "I am ready.", "en", "ru", &config));
+        assert_ne!(
+            key,
+            service.cache_key_with_context(
+                "translation",
+                "I am ready.",
+                "en",
+                "ru",
+                &config,
+                &context
+            )
+        );
+        service
+            .context
+            .add_glossary_term("Lyra", "Лира", Some("A female character".into()));
+        assert_ne!(
+            key,
+            service.cache_key("translation", "I am ready.", "en", "ru", &config)
+        );
         for provider in [TranslationProvider::DeepL, TranslationProvider::Gemini] {
-            let config = AppConfig { provider, deepl_api_key: Some("test-key".into()), gemini_api_key: Some("test-key".into()), ..config.clone() };
+            let config = AppConfig {
+                provider,
+                deepl_api_key: Some("test-key".into()),
+                gemini_api_key: Some("test-key".into()),
+                ..config.clone()
+            };
             let context = service.translation_context(&scene, &config);
             assert!(context.contains("Earlier dialogue"));
             assert!(context.contains("1. Lyra is my sister.\n2. I am ready."));
             // DeepL receives source context, not LLM terminology instructions.
-            assert_eq!(context.contains("A female character"), provider == TranslationProvider::Gemini);
+            assert_eq!(
+                context.contains("A female character"),
+                provider == TranslationProvider::Gemini
+            );
         }
     }
 
@@ -2465,29 +3630,68 @@ mod tests {
         let (base_url, server) = mock_responses(vec![
             (200, String::new(), completion_response("США")),
             (200, String::new(), completion_response("нас")),
-        ]).await;
+        ])
+        .await;
         let config = openai_config(base_url);
         let service = TranslatorService::new();
-        assert_eq!(service.lookup_word_details("US", "en", "ru", &config).await.unwrap().primary, "США");
-        assert_eq!(service.lookup_word_details("us", "en", "ru", &config).await.unwrap().primary, "нас");
-        assert_eq!(service.lookup_word_details("US", "en", "ru", &config).await.unwrap().primary, "США");
+        assert_eq!(
+            service
+                .lookup_word_details("US", "en", "ru", &config)
+                .await
+                .unwrap()
+                .primary,
+            "США"
+        );
+        assert_eq!(
+            service
+                .lookup_word_details("us", "en", "ru", &config)
+                .await
+                .unwrap()
+                .primary,
+            "нас"
+        );
+        assert_eq!(
+            service
+                .lookup_word_details("US", "en", "ru", &config)
+                .await
+                .unwrap()
+                .primary,
+            "США"
+        );
         assert_eq!(server.await.unwrap().len(), 2);
     }
 
     #[tokio::test]
     async fn dictionary_uses_canonical_english_punctuation_without_changing_name_case() {
-        for (observed, expected) in [("state‑of‑the‑art", "state-of-the-art"),
-            ("OʼNeill", "O'Neill"), ("don‘t", "don't")] {
-            let (base_url, server) = mock_responses(vec![
-                (200, String::new(), completion_response("meaning")),
-            ]).await;
+        for (observed, expected) in [
+            ("state‑of‑the‑art", "state-of-the-art"),
+            ("OʼNeill", "O'Neill"),
+            ("don‘t", "don't"),
+        ] {
+            let (base_url, server) =
+                mock_responses(vec![(200, String::new(), completion_response("meaning"))]).await;
             let config = openai_config(base_url);
             let service = TranslatorService::new();
-            assert_eq!(service.lookup_word_details(observed, "en", "ru", &config).await.unwrap().primary, "meaning");
-            assert_eq!(service.lookup_word_details(expected, "en", "ru", &config).await.unwrap().primary, "meaning");
+            assert_eq!(
+                service
+                    .lookup_word_details(observed, "en", "ru", &config)
+                    .await
+                    .unwrap()
+                    .primary,
+                "meaning"
+            );
+            assert_eq!(
+                service
+                    .lookup_word_details(expected, "en", "ru", &config)
+                    .await
+                    .unwrap()
+                    .primary,
+                "meaning"
+            );
             let requests = server.await.unwrap();
             assert_eq!(requests.len(), 1);
-            let body: serde_json::Value = serde_json::from_str(requests[0].split_once("\r\n\r\n").unwrap().1).unwrap();
+            let body: serde_json::Value =
+                serde_json::from_str(requests[0].split_once("\r\n\r\n").unwrap().1).unwrap();
             assert_eq!(body["messages"][1]["content"], expected);
         }
     }
@@ -2497,21 +3701,41 @@ mod tests {
         let (base_url, server) = mock_responses(vec![
             (200, String::new(), completion_response("первый контекст")),
             (200, String::new(), completion_response("другой контекст")),
-        ]).await;
+        ])
+        .await;
         let config = openai_config(base_url);
         let service = TranslatorService::new();
         let first_key = service.cache_key("translation", "Hello", "en", "ru", &config);
-        assert_eq!(service.translate_text("Hello", "en", "ru", &config).await.unwrap(), "первый контекст");
-        service.context.record_translation("A woman is speaking".into(), "Говорит женщина".into());
-        assert_ne!(first_key, service.cache_key("translation", "Hello", "en", "ru", &config));
-        assert_eq!(service.translate_text("Hello", "en", "ru", &config).await.unwrap(), "другой контекст");
+        assert_eq!(
+            service
+                .translate_text("Hello", "en", "ru", &config)
+                .await
+                .unwrap(),
+            "первый контекст"
+        );
+        service
+            .context
+            .record_translation("A woman is speaking".into(), "Говорит женщина".into());
+        assert_ne!(
+            first_key,
+            service.cache_key("translation", "Hello", "en", "ru", &config)
+        );
+        assert_eq!(
+            service
+                .translate_text("Hello", "en", "ru", &config)
+                .await
+                .unwrap(),
+            "другой контекст"
+        );
         let requests = server.await.unwrap();
         assert_eq!(requests.len(), 2);
         assert!(requests[1].contains("A woman is speaking"));
         let mut other_model = config.clone();
         other_model.openai_model = "different-model".into();
-        assert_ne!(service.cache_key("translation", "Hello", "en", "ru", &config),
-            service.cache_key("translation", "Hello", "en", "ru", &other_model));
+        assert_ne!(
+            service.cache_key("translation", "Hello", "en", "ru", &config),
+            service.cache_key("translation", "Hello", "en", "ru", &other_model)
+        );
     }
 
     #[tokio::test]
@@ -2519,56 +3743,103 @@ mod tests {
         let service = TranslatorService::new();
         let config = AppConfig::default();
         for _ in 0..2 {
-            service.cache.insert(service.cache_key("translation", "Hello", "en", "ru", &config), "Привет".into());
-            assert_eq!(service.translate_text("Hello", "en", "ru", &config).await.unwrap(), "Привет");
+            service.cache.insert(
+                service.cache_key("translation", "Hello", "en", "ru", &config),
+                "Привет".into(),
+            );
+            assert_eq!(
+                service
+                    .translate_text("Hello", "en", "ru", &config)
+                    .await
+                    .unwrap(),
+                "Привет"
+            );
         }
         assert_eq!(service.context.get_recent_history().len(), 2);
-        assert!(service.context.get_recent_history().iter().all(|(original, _)| original == "Hello"));
+        assert!(
+            service
+                .context
+                .get_recent_history()
+                .iter()
+                .all(|(original, _)| original == "Hello")
+        );
     }
 
     #[tokio::test]
     async fn cursor_context_requests_and_cache_hits_preserve_real_dialogue_history() {
-        let (base_url, server) = mock_responses(vec![
-            (200, String::new(), completion_response("Удалить сохранённую игру?")),
-        ]).await;
+        let (base_url, server) = mock_responses(vec![(
+            200,
+            String::new(),
+            completion_response("Удалить сохранённую игру?"),
+        )])
+        .await;
         let config = openai_config(base_url);
         let service = TranslatorService::with_history_size(5);
         for i in 0..5 {
-            service.context.record_translation(format!("My sister said {i}"), format!("Сестра сказала {i}"));
+            service
+                .context
+                .record_translation(format!("My sister said {i}"), format!("Сестра сказала {i}"));
         }
         let history = service.context.get_recent_history();
         for _ in 0..6 {
-            assert_eq!(service.translate_context("Delete saved game?", "en", "ru", &config).await.unwrap(),
-                       "Удалить сохранённую игру?");
+            assert_eq!(
+                service
+                    .translate_context("Delete saved game?", "en", "ru", &config)
+                    .await
+                    .unwrap(),
+                "Удалить сохранённую игру?"
+            );
             assert_eq!(service.context.get_recent_history(), history);
         }
-        assert_eq!(server.await.unwrap().len(), 1, "repeated context must reuse its cached translation");
+        assert_eq!(
+            server.await.unwrap().len(),
+            1,
+            "repeated context must reuse its cached translation"
+        );
     }
 
     #[tokio::test]
     async fn translation_requests_preserve_acronyms_names_and_digit_identifiers() {
-        let inputs = ["HELP US REACH THE US.", "THE UN SENT AN AI ROBOT.",
-                      "John has H1N1. Room A1B is ready. Code A0A."];
-        let responses = inputs.iter().map(|_| (200, String::new(), completion_response("Перевод"))).collect();
+        let inputs = [
+            "HELP US REACH THE US.",
+            "THE UN SENT AN AI ROBOT.",
+            "John has H1N1. Room A1B is ready. Code A0A.",
+        ];
+        let responses = inputs
+            .iter()
+            .map(|_| (200, String::new(), completion_response("Перевод")))
+            .collect();
         let (base_url, server) = mock_responses(responses).await;
         let config = openai_config(base_url);
         let service = TranslatorService::new();
         for text in inputs {
-            service.translate_text(text, "en", "ru", &config).await.unwrap();
+            service
+                .translate_text(text, "en", "ru", &config)
+                .await
+                .unwrap();
         }
         let requests = server.await.unwrap();
         for (request, original) in requests.iter().zip(inputs) {
-            let body: serde_json::Value = serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+            let body: serde_json::Value =
+                serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
             assert_eq!(body["messages"][1]["content"].as_str(), Some(original));
         }
     }
 
     #[tokio::test]
     async fn test_dictionary_fallback_does_not_enter_dialogue_history() {
-        let (base_url, server) = mock_responses(vec![(200, String::new(), completion_response("я"))]).await;
+        let (base_url, server) =
+            mock_responses(vec![(200, String::new(), completion_response("я"))]).await;
         let config = openai_config(base_url);
         let service = TranslatorService::new();
-        assert_eq!(service.lookup_word_details("I", "en", "ru", &config).await.unwrap().primary, "я");
+        assert_eq!(
+            service
+                .lookup_word_details("I", "en", "ru", &config)
+                .await
+                .unwrap()
+                .primary,
+            "я"
+        );
         assert!(service.context.get_recent_history().is_empty());
         assert_eq!(server.await.unwrap().len(), 1);
     }
@@ -2602,49 +3873,100 @@ mod tests {
             let cached_dictionary = serde_json::to_string(&WordDetails {
                 primary: "cached dictionary translation".into(),
                 ..WordDetails::default()
-            }).unwrap();
+            })
+            .unwrap();
             for cfg in [&config, &AppConfig::default()] {
                 let context = service.translation_context(&[word.into()], cfg);
-                service.cache.insert(service.cache_key("translation", word, "en", "ru", cfg), "cached text".into());
+                service.cache.insert(
+                    service.cache_key("translation", word, "en", "ru", cfg),
+                    "cached text".into(),
+                );
                 service.cache.insert(
                     service.cache_key_with_context("translation", word, "en", "ru", cfg, &context),
                     "cached scene".into(),
                 );
-                service.cache.insert(service.cache_key("dictionary", word, "en", "ru", cfg), cached_dictionary.clone());
+                service.cache.insert(
+                    service.cache_key("dictionary", word, "en", "ru", cfg),
+                    cached_dictionary.clone(),
+                );
             }
 
-            let error = service.translate_provider_raw(word, "en", "ru", &config).await.unwrap_err();
+            let error = service
+                .translate_provider_raw(word, "en", "ru", &config)
+                .await
+                .unwrap_err();
             assert!(error.contains(setting), "{error}");
             assert!(service.retry.lock().unwrap().permanent);
             service.reset_retry();
 
-            assert_eq!(service.translate_text(word, "en", "ru", &config).await.unwrap_err(), error);
+            assert_eq!(
+                service
+                    .translate_text(word, "en", "ru", &config)
+                    .await
+                    .unwrap_err(),
+                error
+            );
             service.reset_retry();
-            assert_eq!(service.translate_context_in_scene(word, &blocks, &config).await.unwrap_err(), error);
+            assert_eq!(
+                service
+                    .translate_context_in_scene(word, &blocks, &config)
+                    .await
+                    .unwrap_err(),
+                error
+            );
             service.reset_retry();
             let report = service.translate_blocks_report(&blocks, &config).await;
-            assert_eq!(report.errors, [error.clone()]);
+            assert_eq!(report.errors.as_slice(), std::slice::from_ref(&error));
             assert!(report.blocks.is_empty());
             assert!(!service.automatic_retry_ready());
             service.reset_retry();
-            assert_eq!(service.lookup_word_details(word, "en", "ru", &config).await.unwrap_err(), error);
+            assert_eq!(
+                service
+                    .lookup_word_details(word, "en", "ru", &config)
+                    .await
+                    .unwrap_err(),
+                error
+            );
             service.reset_retry();
 
             let frame = CapturedFrame {
-                bgra_bytes: vec![0; 4], width: 1, height: 1, offset_x: 0, offset_y: 0,
+                bgra_bytes: vec![0; 4],
+                width: 1,
+                height: 1,
+                offset_x: 0,
+                offset_y: 0,
             };
-            assert_eq!(service.translate_image_direct_vision(&frame, &config).await.unwrap_err(), error);
+            assert_eq!(
+                service
+                    .translate_image_direct_vision(&frame, &config)
+                    .await
+                    .unwrap_err(),
+                error
+            );
             assert!(service.context.get_recent_history().is_empty());
-            assert!(tokio::time::timeout(Duration::from_millis(20), listener.accept()).await.is_err());
+            assert!(
+                tokio::time::timeout(Duration::from_millis(20), listener.accept())
+                    .await
+                    .is_err()
+            );
         }
     }
 
     #[tokio::test]
     async fn test_http_configuration_error_is_reported_and_blocks_retries_until_reset() {
-        let (base_url, server) = mock_responses(vec![(401, String::new(), "{\"error\":\"invalid API key\"}".into())]).await;
+        let (base_url, server) = mock_responses(vec![(
+            401,
+            String::new(),
+            "{\"error\":\"invalid API key\"}".into(),
+        )])
+        .await;
         let config = openai_config(base_url);
         let service = TranslatorService::new();
-        let blocks = vec![OcrBlock { text: "Hello world".into(), rect: ScreenRect::new(0, 0, 100, 20), lines: vec![] }];
+        let blocks = vec![OcrBlock {
+            text: "Hello world".into(),
+            rect: ScreenRect::new(0, 0, 100, 20),
+            lines: vec![],
+        }];
         let report = service.translate_blocks_report(&blocks, &config).await;
         assert_eq!(report.errors.len(), 1);
         assert!(report.errors[0].contains("HTTP 401"));
@@ -2652,7 +3974,10 @@ mod tests {
         assert!(service.retry_message().unwrap().contains("Alt+T"));
         assert_eq!(server.await.unwrap().len(), 1);
         let next = service.translate_blocks_report(&blocks, &config).await;
-        assert_eq!(next.errors, report.errors, "A gated retry must preserve the HTTP cause");
+        assert_eq!(
+            next.errors, report.errors,
+            "A gated retry must preserve the HTTP cause"
+        );
         service.reset_retry();
         assert!(service.automatic_retry_ready());
         assert!(service.retry_message().is_none());
@@ -2660,34 +3985,63 @@ mod tests {
 
     #[tokio::test]
     async fn test_rate_limit_honors_retry_after_and_network_backoff_is_bounded() {
-        let (base_url, server) = mock_responses(vec![(429, "Retry-After: 120\r\n".into(), "busy".into())]).await;
+        let (base_url, server) =
+            mock_responses(vec![(429, "Retry-After: 120\r\n".into(), "busy".into())]).await;
         let config = openai_config(base_url);
         let service = TranslatorService::new();
-        assert!(service.translate_text("Hello world", "en", "ru", &config).await.unwrap_err().contains("429"));
+        assert!(
+            service
+                .translate_text("Hello world", "en", "ru", &config)
+                .await
+                .unwrap_err()
+                .contains("429")
+        );
         assert!(!service.automatic_retry_ready());
         assert!(service.retry_message().unwrap().contains("повтор через"));
-        assert!(service.retry.lock().unwrap().until.unwrap().saturating_duration_since(Instant::now()) > Duration::from_secs(119));
+        assert!(
+            service
+                .retry
+                .lock()
+                .unwrap()
+                .until
+                .unwrap()
+                .saturating_duration_since(Instant::now())
+                > Duration::from_secs(119)
+        );
         server.await.unwrap();
         let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
         let header = httpdate::fmt_http_date(now + Duration::from_secs(90));
-        assert_eq!(retry_after_delay(&header, now), Some(Duration::from_secs(90)));
+        assert_eq!(
+            retry_after_delay(&header, now),
+            Some(Duration::from_secs(90))
+        );
         assert_eq!(retry_after_delay("invalid", now), None);
         let mut state = RetryState::default();
         for expected in [5, 10, 20, 40, 60, 60] {
             state.fail("network".into(), None, None);
-            let remaining = state.until.unwrap().saturating_duration_since(Instant::now());
+            let remaining = state
+                .until
+                .unwrap()
+                .saturating_duration_since(Instant::now());
             assert!(remaining <= Duration::from_secs(expected));
             assert!(remaining > Duration::from_secs(expected - 1));
         }
         state.fail("invalid key".into(), Some(403), None);
         state.fail("network".into(), None, None);
-        assert!(state.permanent, "Concurrent transient errors must not erase a configuration failure");
+        assert!(
+            state.permanent,
+            "Concurrent transient errors must not erase a configuration failure"
+        );
     }
 
     #[test]
     fn test_concurrent_transient_failures_cannot_shorten_retry_after() {
         let mut state = RetryState::default();
-        state.fail("rate limited".into(), Some(429), Some(Duration::from_secs(120)));
+        state.fail(
+            "rate limited".into(),
+            Some(429),
+            Some(Duration::from_secs(120)),
+        );
         let server_deadline = state.until.unwrap();
         state.fail("unavailable".into(), Some(503), None);
         assert!(state.until.unwrap() >= server_deadline);
@@ -2698,16 +4052,34 @@ mod tests {
 
     #[tokio::test]
     async fn test_groq_model_validation_is_cached_and_missing_models_are_rejected() {
-        let (base_url, server) = mock_responses(vec![(200, String::new(), "{\"data\":[{\"id\":\"available-vision\"}]}".into())]).await;
+        let (base_url, server) = mock_responses(vec![(
+            200,
+            String::new(),
+            "{\"data\":[{\"id\":\"available-vision\"}]}".into(),
+        )])
+        .await;
         let service = TranslatorService::new();
-        service.validate_groq_vision_model(&base_url, "key", "available-vision").await.unwrap();
-        service.validate_groq_vision_model(&base_url, "key", "available-vision").await.unwrap();
+        service
+            .validate_groq_vision_model(&base_url, "key", "available-vision")
+            .await
+            .unwrap();
+        service
+            .validate_groq_vision_model(&base_url, "key", "available-vision")
+            .await
+            .unwrap();
         let requests = server.await.unwrap();
         assert_eq!(requests.len(), 1);
         assert!(requests[0].starts_with("GET /models "));
-        let (base_url, server) = mock_responses(vec![(200, String::new(), "{\"data\":[]}".into())]).await;
+        let (base_url, server) =
+            mock_responses(vec![(200, String::new(), "{\"data\":[]}".into())]).await;
         let service = TranslatorService::new();
-        assert!(service.validate_groq_vision_model(&base_url, "key", "missing-vision").await.unwrap_err().contains("missing-vision"));
+        assert!(
+            service
+                .validate_groq_vision_model(&base_url, "key", "missing-vision")
+                .await
+                .unwrap_err()
+                .contains("missing-vision")
+        );
         assert!(service.automatic_retry_ready());
         assert!(!service.vision_retry.lock().unwrap().ready());
         server.await.unwrap();
@@ -2717,31 +4089,77 @@ mod tests {
     async fn test_optional_vision_failure_does_not_pause_local_ocr_or_text_translation() {
         let service = TranslatorService::new();
         let mut config = AppConfig {
-            provider: TranslationProvider::Google, vision_fallback: true,
+            provider: TranslationProvider::Google,
+            vision_fallback: true,
             openai_api_key: Some("dummy-groq-key".into()),
             openai_vision_model: None,
             ..AppConfig::default()
         };
-        let frame = CapturedFrame { bgra_bytes: vec![255; 16], width: 2, height: 2, offset_x: 0, offset_y: 0 };
-        let first = service.translate_image_direct_vision(&frame, &config).await.unwrap_err();
+        let frame = CapturedFrame {
+            bgra_bytes: vec![255; 16],
+            width: 2,
+            height: 2,
+            offset_x: 0,
+            offset_y: 0,
+        };
+        let first = service
+            .translate_image_direct_vision(&frame, &config)
+            .await
+            .unwrap_err();
         assert!(first.contains("openai_vision_model"));
-        assert!(service.automatic_retry_ready(), "Auto capture and local OCR must continue");
+        assert!(
+            service.automatic_retry_ready(),
+            "Auto capture and local OCR must continue"
+        );
         assert!(!service.vision_retry.lock().unwrap().ready());
-        service.cache.insert(service.cache_key("translation", "Readable dialogue", "en", "ru", &config), "Читаемая реплика".into());
-        assert_eq!(service.translate_text("Readable dialogue", "en", "ru", &config).await.unwrap(), "Читаемая реплика");
+        service.cache.insert(
+            service.cache_key("translation", "Readable dialogue", "en", "ru", &config),
+            "Читаемая реплика".into(),
+        );
+        assert_eq!(
+            service
+                .translate_text("Readable dialogue", "en", "ru", &config)
+                .await
+                .unwrap(),
+            "Читаемая реплика"
+        );
 
         // Even if another request could reach a server now, the Vision-specific gate suppresses it.
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         config.openai_base_url = format!("http://{}", listener.local_addr().unwrap());
         config.openai_vision_model = Some("mock-vision".into());
-        assert_eq!(service.translate_image_direct_vision(&frame, &config).await.unwrap_err(), first);
-        assert!(tokio::time::timeout(Duration::from_millis(30), listener.accept()).await.is_err());
+        assert_eq!(
+            service
+                .translate_image_direct_vision(&frame, &config)
+                .await
+                .unwrap_err(),
+            first
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_millis(30), listener.accept())
+                .await
+                .is_err()
+        );
 
-        let (base_url, server) = mock_responses(vec![(200, String::new(), completion_response("Текстовый сервис работает"))]).await;
+        let (base_url, server) = mock_responses(vec![(
+            200,
+            String::new(),
+            completion_response("Текстовый сервис работает"),
+        )])
+        .await;
         let text_config = openai_config(base_url);
-        assert_eq!(service.translate_text("Fresh dialogue", "en", "ru", &text_config).await.unwrap(), "Текстовый сервис работает");
+        assert_eq!(
+            service
+                .translate_text("Fresh dialogue", "en", "ru", &text_config)
+                .await
+                .unwrap(),
+            "Текстовый сервис работает"
+        );
         assert_eq!(server.await.unwrap().len(), 1);
-        assert!(!service.vision_retry.lock().unwrap().ready(), "Text success must not erase Vision recovery state");
+        assert!(
+            !service.vision_retry.lock().unwrap().ready(),
+            "Text success must not erase Vision recovery state"
+        );
         service.reset_retry();
         assert!(service.automatic_retry_ready());
         assert!(service.vision_retry.lock().unwrap().ready());
@@ -2752,19 +4170,38 @@ mod tests {
         let dirty = " | _ The ancient sword ~ | ";
         assert_eq!(clean_ocr_noise(dirty), "The ancient sword");
 
-        for text in ["TH|S W0RLD", "c0me p1ayer", "100HP 50G 10s 50m", "B00M!",
-                     "f00l", "S00N", "S00n", "C0me", "H1N1", "Room A1B is ready.", "A0A"] {
-            assert_eq!(clean_ocr_noise(text), text, "text alone cannot prove an OCR substitution");
+        for text in [
+            "TH|S W0RLD",
+            "c0me p1ayer",
+            "100HP 50G 10s 50m",
+            "B00M!",
+            "f00l",
+            "S00N",
+            "S00n",
+            "C0me",
+            "H1N1",
+            "Room A1B is ready.",
+            "A0A",
+        ] {
+            assert_eq!(
+                clean_ocr_noise(text),
+                text,
+                "text alone cannot prove an OCR substitution"
+            );
         }
         assert_eq!(clean_ocr_noise("  John\n  has\tH1N1.  "), "John has H1N1.");
     }
 
     #[test]
     fn translation_cleanup_keeps_observed_case() {
-        for text in ["THE ANCIENT SWORD OF LIGHT! CAN YOU FIND IT? I MUST GO.",
-                     "Already Normal Sentence.", "HELP US REACH THE US.",
-                     "THE UN SENT AN AI ROBOT.", "POLISH IS NOT polish.",
-                     "YOUR HP: 100! (MP) RESTORED. CURRENT LV. 5 EXP +50."] {
+        for text in [
+            "THE ANCIENT SWORD OF LIGHT! CAN YOU FIND IT? I MUST GO.",
+            "Already Normal Sentence.",
+            "HELP US REACH THE US.",
+            "THE UN SENT AN AI ROBOT.",
+            "POLISH IS NOT polish.",
+            "YOUR HP: 100! (MP) RESTORED. CURRENT LV. 5 EXP +50.",
+        ] {
             assert_eq!(clean_ocr_noise(text), text);
         }
     }
@@ -2783,26 +4220,51 @@ mod tests {
         let (input, repeats) = google_dialogue_input("D-Did he find out?!", "en", "ru");
         assert_eq!(input, "Did he find out?!");
         assert_eq!(repeats, 1);
-        assert_eq!(restore_russian_stutter("Он узнал?!", repeats), "О-он узнал?!");
-        assert_eq!(google_dialogue_input("W-W-What is that?!", "en-US", "ru-RU"),
-                   ("What is that?!", 2));
+        assert_eq!(
+            restore_russian_stutter("Он узнал?!", repeats),
+            "О-он узнал?!"
+        );
+        assert_eq!(
+            google_dialogue_input("W-W-What is that?!", "en-US", "ru-RU"),
+            ("What is that?!", 2)
+        );
         assert_eq!(restore_russian_stutter("«Что это?!»", 2), "«Ч-Ч-что это?!»");
         assert_eq!(restore_russian_stutter("Алиса здесь?", 1), "А-Алиса здесь?");
-        for text in ["D-Day is here.", "B-cell count", "state-of-the-art", "D-Did",
-                     "X-Did he find out?!", "Did he find out?!", "D--Did he find out?!"] {
+        for text in [
+            "D-Day is here.",
+            "B-cell count",
+            "state-of-the-art",
+            "D-Did",
+            "X-Did he find out?!",
+            "Did he find out?!",
+            "D--Did he find out?!",
+        ] {
             assert_eq!(google_dialogue_input(text, "en", "ru"), (text, 0));
         }
-        assert_eq!(google_dialogue_input("D-Did he find out?!", "en", "ja"),
-                   ("D-Did he find out?!", 0));
+        assert_eq!(
+            google_dialogue_input("D-Did he find out?!", "en", "ja"),
+            ("D-Did he find out?!", 0)
+        );
         assert_eq!(restore_russian_stutter("?!", 1), "?!");
     }
 
     #[test]
     fn google_batch_isolates_each_stuttered_bubble_at_any_uncached_position() {
-        let texts = ["Hello.", "D-Did he find out?!", "Another bubble.", "W-What is that?!", "D-Day is here."]
-            .into_iter().map(str::to_string).collect::<Vec<_>>();
+        let texts = [
+            "Hello.",
+            "D-Did he find out?!",
+            "Another bubble.",
+            "W-What is that?!",
+            "D-Day is here.",
+        ]
+        .into_iter()
+        .map(str::to_string)
+        .collect::<Vec<_>>();
         let all = [0, 1, 2, 3, 4];
-        assert_eq!(google_batchable_indices(&all, &texts, "en", "ru"), [0, 2, 4]);
+        assert_eq!(
+            google_batchable_indices(&all, &texts, "en", "ru"),
+            [0, 2, 4]
+        );
         assert!(google_batchable_indices(&[1, 3], &texts, "en-US", "ru-RU").is_empty());
         assert_eq!(google_batchable_indices(&[1, 2], &texts, "en", "ru"), [2]);
         assert_eq!(google_batchable_indices(&all, &texts, "en", "ja"), all);
@@ -2816,7 +4278,9 @@ mod tests {
     #[test]
     fn test_clean_russian_punctuation_multiple_spaces() {
         assert_eq!(
-            clean_russian_punctuation("  Привет   ,  мир  !  Как дела   ?  Хорошо  .  Да  :  точно  ;  "),
+            clean_russian_punctuation(
+                "  Привет   ,  мир  !  Как дела   ?  Хорошо  .  Да  :  точно  ;  "
+            ),
             "Привет, мир! Как дела? Хорошо. Да: точно;"
         );
         assert_eq!(clean_russian_punctuation("Привет, мир!"), "Привет, мир!");
@@ -2950,10 +4414,24 @@ mod tests {
     #[test]
     fn vision_parser_rejects_malformed_arrays_without_panicking() {
         let roi = ScreenRect::new(0, 0, 800, 600);
-        for response in ["] [", "Ошибка модели ] до [", "```json\n] [\n```", "[", "]", "[{]"] {
-            assert!(parse_vision_blocks_json_with_box_2d(response, &roi).is_err(), "{response:?}");
+        for response in [
+            "] [",
+            "Ошибка модели ] до [",
+            "```json\n] [\n```",
+            "[",
+            "]",
+            "[{]",
+        ] {
+            assert!(
+                parse_vision_blocks_json_with_box_2d(response, &roi).is_err(),
+                "{response:?}"
+            );
         }
-        assert!(parse_vision_blocks_json_with_box_2d("[]", &roi).unwrap().is_empty());
+        assert!(
+            parse_vision_blocks_json_with_box_2d("[]", &roi)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -3114,13 +4592,40 @@ mod tests {
 
     #[test]
     fn test_resolve_openai_vision_model() {
-        for model in [None, Some(""), Some(" "), Some("llama-3.2-11b-vision-preview"), Some("llama-3.2-90b-vision-preview")] {
-            assert!(resolve_openai_vision_model(model, "https://api.groq.com/openai/v1", "text-model").is_err());
+        for model in [
+            None,
+            Some(""),
+            Some(" "),
+            Some("llama-3.2-11b-vision-preview"),
+            Some("llama-3.2-90b-vision-preview"),
+        ] {
+            assert!(
+                resolve_openai_vision_model(model, "https://api.groq.com/openai/v1", "text-model")
+                    .is_err()
+            );
         }
-        assert_eq!(resolve_openai_vision_model(Some("available-vision"), "https://api.groq.com/openai/v1", "text-model").unwrap(), "available-vision");
-        assert_eq!(resolve_openai_vision_model(None, "https://api.openai.com/v1", "gpt-3.5-turbo").unwrap(), "gpt-4o-mini");
-        assert_eq!(resolve_openai_vision_model(None, "https://api.openai.com/v1", "gpt-4o").unwrap(), "gpt-4o");
-        assert_eq!(resolve_openai_vision_model(None, "http://localhost:11434/v1", "llava:latest").unwrap(), "llava:latest");
+        assert_eq!(
+            resolve_openai_vision_model(
+                Some("available-vision"),
+                "https://api.groq.com/openai/v1",
+                "text-model"
+            )
+            .unwrap(),
+            "available-vision"
+        );
+        assert_eq!(
+            resolve_openai_vision_model(None, "https://api.openai.com/v1", "gpt-3.5-turbo")
+                .unwrap(),
+            "gpt-4o-mini"
+        );
+        assert_eq!(
+            resolve_openai_vision_model(None, "https://api.openai.com/v1", "gpt-4o").unwrap(),
+            "gpt-4o"
+        );
+        assert_eq!(
+            resolve_openai_vision_model(None, "http://localhost:11434/v1", "llava:latest").unwrap(),
+            "llava:latest"
+        );
         assert!(!is_groq_url("https://groq.com.invalid/v1"));
     }
 
@@ -3136,7 +4641,8 @@ mod tests {
 
         let details = service
             .lookup_word_details("untranslatedword123", "en", "ru", &config)
-            .await.unwrap();
+            .await
+            .unwrap();
         assert_eq!(details.primary, "untranslatedword123");
 
         // The failed translation must NOT be stored in cache
@@ -3189,11 +4695,25 @@ mod tests {
         let scene = ["First block", "Second block", "Third block"].map(str::to_string);
         let context = service.translation_context(&scene, &config);
         service.cache.insert(
-            service.cache_key_with_context("translation", "First block", "en", "ru", &config, &context),
+            service.cache_key_with_context(
+                "translation",
+                "First block",
+                "en",
+                "ru",
+                &config,
+                &context,
+            ),
             "Первый блок".to_string(),
         );
         service.cache.insert(
-            service.cache_key_with_context("translation", "Third block", "en", "ru", &config, &context),
+            service.cache_key_with_context(
+                "translation",
+                "Third block",
+                "en",
+                "ru",
+                &config,
+                &context,
+            ),
             "Третий блок".to_string(),
         );
 
@@ -3233,7 +4753,14 @@ mod tests {
         // A partial scene keeps its previous history and successful cache keys.
         assert!(service.context.get_recent_history().is_empty());
         service.cache.insert(
-            service.cache_key_with_context("translation", "Second block", "en", "ru", &config, &context),
+            service.cache_key_with_context(
+                "translation",
+                "Second block",
+                "en",
+                "ru",
+                &config,
+                &context,
+            ),
             "Второй блок".to_string(),
         );
         let (cached_results, all_succeeded) = service.translate_blocks(&blocks, &config).await;
@@ -3241,11 +4768,14 @@ mod tests {
         assert_eq!(cached_results[0].translated_text, "Первый блок");
         assert_eq!(cached_results[1].translated_text, "Второй блок");
         assert_eq!(cached_results[2].translated_text, "Третий блок");
-        assert_eq!(service.context.get_recent_history(), vec![
-            ("First block".into(), "Первый блок".into()),
-            ("Second block".into(), "Второй блок".into()),
-            ("Third block".into(), "Третий блок".into()),
-        ]);
+        assert_eq!(
+            service.context.get_recent_history(),
+            vec![
+                ("First block".into(), "Первый блок".into()),
+                ("Second block".into(), "Второй блок".into()),
+                ("Third block".into(), "Третий блок".into()),
+            ]
+        );
     }
 
     #[tokio::test]
@@ -3254,25 +4784,47 @@ mod tests {
             (200, String::new(), completion_response("Успех")),
             (500, String::new(), "temporary failure".into()),
             (200, String::new(), completion_response("Восстановлено")),
-        ]).await;
+        ])
+        .await;
         let config = openai_config(base_url);
         let service = TranslatorService::with_history_size(5);
-        service.context.record_translation("She is my sister.".into(), "Она моя сестра.".into());
+        service
+            .context
+            .record_translation("She is my sister.".into(), "Она моя сестра.".into());
         let before = service.context.get_recent_history();
-        let blocks = ["First dialogue", "Second dialogue"].into_iter().enumerate().map(|(i, text)| OcrBlock {
-            text: text.into(), rect: ScreenRect::new(0, i as i32 * 30, 150, 20), lines: vec![],
-        }).collect::<Vec<_>>();
+        let blocks = ["First dialogue", "Second dialogue"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, text)| OcrBlock {
+                text: text.into(),
+                rect: ScreenRect::new(0, i as i32 * 30, 150, 20),
+                lines: vec![],
+            })
+            .collect::<Vec<_>>();
 
         let partial = service.translate_blocks_report(&blocks, &config).await;
         assert_eq!(partial.errors.len(), 1);
         assert_eq!(service.context.get_recent_history(), before);
-        let succeeded = partial.blocks.iter().position(|block| block.translated_text == "Успех")
+        let succeeded = partial
+            .blocks
+            .iter()
+            .position(|block| block.translated_text == "Успех")
             .expect("one block must have succeeded");
         let failed = 1 - succeeded;
         assert!(partial.blocks[failed].translated_text.starts_with("[Err:"));
-        let scene = blocks.iter().map(|block| block.text.clone()).collect::<Vec<_>>();
+        let scene = blocks
+            .iter()
+            .map(|block| block.text.clone())
+            .collect::<Vec<_>>();
         let context = service.translation_context(&scene, &config);
-        let key = service.cache_key_with_context("translation", &blocks[succeeded].text, "en", "ru", &config, &context);
+        let key = service.cache_key_with_context(
+            "translation",
+            &blocks[succeeded].text,
+            "en",
+            "ru",
+            &config,
+            &context,
+        );
         assert_eq!(service.cache.get(&key).as_deref(), Some("Успех"));
 
         // Simulate the retry gate reopening; the failed block is the only HTTP request needed.
@@ -3281,22 +4833,46 @@ mod tests {
         assert!(recovered.errors.is_empty(), "{:?}", recovered.errors);
         assert_eq!(recovered.blocks[succeeded].translated_text, "Успех");
         assert_eq!(recovered.blocks[failed].translated_text, "Восстановлено");
-        let expected = before.into_iter().chain(blocks.iter().zip(&recovered.blocks)
-            .map(|(original, translated)| (original.text.clone(), translated.translated_text.clone())))
+        let expected = before
+            .into_iter()
+            .chain(
+                blocks
+                    .iter()
+                    .zip(&recovered.blocks)
+                    .map(|(original, translated)| {
+                        (original.text.clone(), translated.translated_text.clone())
+                    }),
+            )
             .collect::<Vec<_>>();
         assert_eq!(service.context.get_recent_history(), expected);
 
         let requests = server.await.unwrap();
-        let source_texts = requests.iter().map(|request| {
-            let body: serde_json::Value = serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
-            let prompt = body["messages"][0]["content"].as_str().unwrap();
-            assert!(prompt.contains("She is my sister."));
-            assert!(prompt.contains("1. First dialogue\n2. Second dialogue"));
-            body["messages"][1]["content"].as_str().unwrap().to_string()
-        }).collect::<Vec<_>>();
+        let source_texts = requests
+            .iter()
+            .map(|request| {
+                let body: serde_json::Value =
+                    serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+                let prompt = body["messages"][0]["content"].as_str().unwrap();
+                assert!(prompt.contains("She is my sister."));
+                assert!(prompt.contains("1. First dialogue\n2. Second dialogue"));
+                body["messages"][1]["content"].as_str().unwrap().to_string()
+            })
+            .collect::<Vec<_>>();
         assert_eq!(source_texts.len(), 3);
-        assert_eq!(source_texts.iter().filter(|text| **text == blocks[succeeded].text).count(), 1);
-        assert_eq!(source_texts.iter().filter(|text| **text == blocks[failed].text).count(), 2);
+        assert_eq!(
+            source_texts
+                .iter()
+                .filter(|text| **text == blocks[succeeded].text)
+                .count(),
+            1
+        );
+        assert_eq!(
+            source_texts
+                .iter()
+                .filter(|text| **text == blocks[failed].text)
+                .count(),
+            2
+        );
     }
 
     #[test]
@@ -3363,11 +4939,7 @@ mod tests {
         assert_eq!(res_all, vec!["First", "Second"]);
 
         // 2. Partial in cache (middle block translated)
-        let cached_partial = vec![
-            Some("Первый".to_string()),
-            None,
-            Some("Третий".to_string()),
-        ];
+        let cached_partial = vec![Some("Первый".to_string()), None, Some("Третий".to_string())];
         let uncached_idx = vec![1];
         let new_trans = vec!["Второй".to_string()];
         let res_partial =
@@ -3395,7 +4967,10 @@ mod tests {
         assert!(is_translatable_text("+50"));
         assert!(is_translatable_text("100"));
         for text in ["No...", "Ah...", "(No!?)"] {
-            assert!(is_translatable_text(text), "Valid dialogue rejected: {text}");
+            assert!(
+                is_translatable_text(text),
+                "Valid dialogue rejected: {text}"
+            );
         }
 
         // Garbage / title artifacts / symbols
@@ -3433,9 +5008,14 @@ mod tests {
             openai_api_key: Some("dummy-test-key".into()),
             ..Default::default()
         };
-        service.cache.insert(service.cache_key("translation", "I", "en", "ru", &config), "pronoun".to_string());
-        let details = service.lookup_word_details("I", "en", "ru", &config).await.unwrap();
+        service.cache.insert(
+            service.cache_key("translation", "I", "en", "ru", &config),
+            "pronoun".to_string(),
+        );
+        let details = service
+            .lookup_word_details("I", "en", "ru", &config)
+            .await
+            .unwrap();
         assert_eq!(details.primary, "pronoun");
     }
-
 }

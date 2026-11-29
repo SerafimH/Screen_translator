@@ -1,5 +1,5 @@
-use std::os::windows::io::AsRawHandle;
 use std::hash::{Hash, Hasher};
+use std::os::windows::io::AsRawHandle;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Sender, channel};
@@ -7,12 +7,12 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use tracing::{error, warn};
 use windows::Win32::Foundation::{HANDLE, LPARAM, WPARAM};
-use windows::Win32::System::Threading::GetThreadId;
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CAPTUREBLT, CreateCompatibleBitmap,
     CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, HBITMAP, HDC,
     HGDIOBJ, ROP_CODE, ReleaseDC, SRCCOPY, SelectObject,
 };
+use windows::Win32::System::Threading::GetThreadId;
 use windows::Win32::UI::WindowsAndMessaging::{
     GetSystemMetrics, PostThreadMessageW, SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN,
     SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WM_QUIT,
@@ -68,15 +68,17 @@ where
             std::thread::Builder::new()
                 .name("screen-capture-winrt".to_string())
                 .spawn(move || capture(tx, deadline))
-                .map_err(|e| WinrtCaptureError::Failed(format!("Failed to start capture worker: {e}")))?,
+                .map_err(|e| {
+                    WinrtCaptureError::Failed(format!("Failed to start capture worker: {e}"))
+                })?,
         );
     }
     match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
         Ok(result) => result,
         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(WinrtCaptureError::TimedOut),
-        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-            Err(WinrtCaptureError::Failed("WinRT capture worker ended without a frame".to_string()))
-        }
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err(WinrtCaptureError::Failed(
+            "WinRT capture worker ended without a frame".to_string(),
+        )),
     }
 }
 
@@ -97,9 +99,10 @@ pub fn is_winrt_available() -> bool {
     }
     let last = LAST_WINRT_TIMEOUT.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(t) = *last
-        && t.elapsed() >= WINRT_CIRCUIT_COOLDOWN {
-            return true;
-        }
+        && t.elapsed() >= WINRT_CIRCUIT_COOLDOWN
+    {
+        return true;
+    }
     false
 }
 
@@ -166,11 +169,16 @@ impl FrameSignature {
                             sum += y_val;
                             count += 1;
                             let edge_at = |neighbor: usize| {
-                                let other = luma_from_bgr(bgra[neighbor], bgra[neighbor + 1], bgra[neighbor + 2]);
+                                let other = luma_from_bgr(
+                                    bgra[neighbor],
+                                    bgra[neighbor + 1],
+                                    bgra[neighbor + 2],
+                                );
                                 (y_val as u8).abs_diff(other) >= 16
                             };
                             if (x + 1 < width as usize && edge_at(idx + 4))
-                                || (y + 1 < height as usize && edge_at(idx + width as usize * 4)) {
+                                || (y + 1 < height as usize && edge_at(idx + width as usize * 4))
+                            {
                                 let bit = row_offset + x;
                                 edges[bit / 64] |= 1u64 << (bit % 64);
                             }
@@ -185,7 +193,13 @@ impl FrameSignature {
 
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         bgra.hash(&mut hasher);
-        Self { luma, edges, text_mask: Vec::new(), dimensions: (width, height), pixels_hash: hasher.finish() }
+        Self {
+            luma,
+            edges,
+            text_mask: Vec::new(),
+            dimensions: (width, height),
+            pixels_hash: hasher.finish(),
+        }
     }
 
     pub fn same_pixels_as(&self, other: &Self) -> bool {
@@ -195,12 +209,17 @@ impl FrameSignature {
     /// Scope fine changes to known text. Outside animation still uses the
     /// coarse scene detector, including during the 250ms stability check.
     pub fn set_text_regions(
-        &mut self, regions: impl IntoIterator<Item = ScreenRect>, offset_x: i32, offset_y: i32,
+        &mut self,
+        regions: impl IntoIterator<Item = ScreenRect>,
+        offset_x: i32,
+        offset_y: i32,
     ) {
         let (width, height) = self.dimensions;
         self.text_mask = vec![0u64; self.edges.len()];
         for rect in regions {
-            if rect.is_empty() { continue; }
+            if rect.is_empty() {
+                continue;
+            }
             let left = (rect.x as i64 - offset_x as i64 - 3).clamp(0, width as i64) as usize;
             let top = (rect.y as i64 - offset_y as i64 - 3).clamp(0, height as i64) as usize;
             let right = (rect.x as i64 + rect.width as i64 - offset_x as i64 + 3)
@@ -235,26 +254,37 @@ impl FrameSignature {
 
     /// Determines if dialogue line has meaningfully changed beyond the noise threshold.
     pub fn has_changed(&self, previous: &FrameSignature) -> bool {
-        if self.dimensions != previous.dimensions { return true; }
+        if self.dimensions != previous.dimensions {
+            return true;
+        }
         if self.mad(previous) >= DELTA_THRESHOLD {
             return true;
         }
         // A blinking 2x10 caret changes fewer than 48 edge pixels. A changed
         // word can exceed that locally while leaving the full-frame MAD tiny.
         let mut changed_edges = 0u32;
-        for ((&current, &old), &mask) in self.edges.iter().zip(&previous.edges).zip(&previous.text_mask) {
+        for ((&current, &old), &mask) in self
+            .edges
+            .iter()
+            .zip(&previous.edges)
+            .zip(&previous.text_mask)
+        {
             changed_edges += ((current ^ old) & mask).count_ones();
-            if changed_edges >= 48 { return true; }
+            if changed_edges >= 48 {
+                return true;
+            }
         }
         self.luma
             .chunks(SIGNATURE_COLS)
             .zip(previous.luma.chunks(SIGNATURE_COLS))
             .any(|(row, old_row)| {
-                row.windows(3).zip(old_row.windows(3)).any(|(run, old_run)| {
-                    run.iter().zip(old_run).all(|(&a, &b)| {
-                        (a as f32 - b as f32).abs() >= DELTA_THRESHOLD
+                row.windows(3)
+                    .zip(old_row.windows(3))
+                    .any(|(run, old_run)| {
+                        run.iter()
+                            .zip(old_run)
+                            .all(|(&a, &b)| (a as f32 - b as f32).abs() >= DELTA_THRESHOLD)
                     })
-                })
             })
     }
 }
@@ -444,25 +474,31 @@ impl ScreenCapture {
 
         // Attempt fast D3D11 WinRT Graphics Capture if circuit breaker is not tripped (or cooldown elapsed)
         if is_winrt_available()
-            && let Ok(frame) = Self::capture_winrt(roi) {
-                return Ok(frame);
-            }
+            && let Ok(frame) = Self::capture_winrt(roi)
+        {
+            return Ok(frame);
+        }
 
         // Seamless fallback to GDI BitBlt
         Self::capture_gdi_fallback(roi)
     }
 
     fn capture_winrt(roi: Option<ScreenRect>) -> Result<CapturedFrame, String> {
-        match bounded_capture(&WINRT_WORKER, WINRT_CAPTURE_TIMEOUT, move |result_tx, deadline| {
-            Self::capture_winrt_worker(roi, result_tx, deadline);
-        }) {
+        match bounded_capture(
+            &WINRT_WORKER,
+            WINRT_CAPTURE_TIMEOUT,
+            move |result_tx, deadline| {
+                Self::capture_winrt_worker(roi, result_tx, deadline);
+            },
+        ) {
             Ok(frame) => {
                 reset_winrt_timeout_count();
                 Ok(frame)
             }
-            Err(WinrtCaptureError::Busy) => {
-                Err("Previous WinRT capture is still initializing or shutting down; using GDI".to_string())
-            }
+            Err(WinrtCaptureError::Busy) => Err(
+                "Previous WinRT capture is still initializing or shutting down; using GDI"
+                    .to_string(),
+            ),
             Err(WinrtCaptureError::Failed(error)) => Err(error),
             Err(WinrtCaptureError::TimedOut) => {
                 let count = WINRT_TIMEOUT_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
@@ -490,8 +526,8 @@ impl ScreenCapture {
     ) {
         let (frame_tx, frame_rx) = channel();
         let start = || {
-            let primary_monitor = Monitor::primary()
-                .map_err(|e| format!("Failed to get primary monitor: {e:?}"))?;
+            let primary_monitor =
+                Monitor::primary().map_err(|e| format!("Failed to get primary monitor: {e:?}"))?;
             let settings = Settings::new(
                 primary_monitor,
                 CursorCaptureSettings::WithoutCursor,
@@ -532,9 +568,8 @@ impl ScreenCapture {
                 let native_worker = control.into_thread_handle();
                 let thread_id = unsafe { GetThreadId(HANDLE(native_worker.as_raw_handle())) };
                 if thread_id != 0
-                    && let Err(error) = unsafe {
-                        PostThreadMessageW(thread_id, WM_QUIT, WPARAM(0), LPARAM(0))
-                    }
+                    && let Err(error) =
+                        unsafe { PostThreadMessageW(thread_id, WM_QUIT, WPARAM(0), LPARAM(0)) }
                 {
                     warn!("Failed to signal WinRT capture shutdown: {error:?}");
                 }
@@ -658,7 +693,7 @@ impl ScreenCapture {
             }
             // BI_RGB32's high byte is unused, not alpha. Captured desktop pixels
             // are opaque; preserving that byte can make Vision/debug PNGs invisible.
-            for pixel in bgra_bytes.chunks_exact_mut(4) {
+            for pixel in bgra_bytes.as_chunks_mut::<4>().0 {
                 pixel[3] = 255;
             }
 
@@ -738,15 +773,30 @@ mod tests {
     #[test]
     fn full_screen_capture_has_identical_scope_with_both_backends() {
         let (width, height) = (1920, 1080);
-        assert!(winrt_covers_capture(None, width, height, ScreenRect::new(0, 0, width, height)));
+        assert!(winrt_covers_capture(
+            None,
+            width,
+            height,
+            ScreenRect::new(0, 0, width, height)
+        ));
         for desktop in [
             ScreenRect::new(0, 0, 3840, 1080),
             ScreenRect::new(-1920, 0, 3840, 1080),
             ScreenRect::new(0, -1080, 1920, 2160),
         ] {
             assert!(!winrt_covers_capture(None, width, height, desktop));
-            assert!(winrt_covers_capture(Some(ScreenRect::new(100, 100, 800, 600)), width, height, desktop));
-            assert!(!winrt_covers_capture(Some(ScreenRect::new(-500, 100, 300, 300)), width, height, desktop));
+            assert!(winrt_covers_capture(
+                Some(ScreenRect::new(100, 100, 800, 600)),
+                width,
+                height,
+                desktop
+            ));
+            assert!(!winrt_covers_capture(
+                Some(ScreenRect::new(-500, 100, 300, 300)),
+                width,
+                height,
+                desktop
+            ));
         }
     }
 
@@ -834,10 +884,13 @@ mod tests {
     fn signature_detects_a_short_word_change_on_a_1080p_page() {
         let signature = |name| {
             let image = image::open(format!("tests/fixtures/capture/dialogue_{name}.png"))
-                .expect("capture fixture must load").to_rgba8();
+                .expect("capture fixture must load")
+                .to_rgba8();
             let (width, height) = image.dimensions();
             let mut bgra = image.into_raw();
-            for pixel in bgra.chunks_exact_mut(4) { pixel.swap(0, 2); }
+            for pixel in bgra.as_chunks_mut::<4>().0 {
+                pixel.swap(0, 2);
+            }
             let mut signature = FrameSignature::from_bgra(&bgra, width, height);
             signature.set_text_regions([ScreenRect::new(790, 645, 100, 65)], 0, 0);
             signature
@@ -845,7 +898,10 @@ mod tests {
         let yes = signature("yes");
         let no = signature("no");
         assert!(yes.mad(&no) < DELTA_THRESHOLD);
-        assert!(yes.has_changed(&no), "YES -> NO must refresh the translation");
+        assert!(
+            yes.has_changed(&no),
+            "YES -> NO must refresh the translation"
+        );
         assert!(no.has_changed(&yes));
         assert!(!yes.has_changed(&yes.clone()));
     }
@@ -868,14 +924,23 @@ mod tests {
         let mut sample = moving_square(130, 100);
         sample.inherit_text_regions(&last);
         assert!(sample.mad(&last) < DELTA_THRESHOLD);
-        assert!(!sample.has_changed(&last), "outside particles must not retrigger OCR");
+        assert!(
+            !sample.has_changed(&last),
+            "outside particles must not retrigger OCR"
+        );
         let stable_sample = moving_square(160, 100);
-        assert!(!stable_sample.has_changed(&sample), "outside animation must not block stabilization");
+        assert!(
+            !stable_sample.has_changed(&sample),
+            "outside animation must not block stabilization"
+        );
 
         let mut inside = moving_square(800, 660);
         inside.inherit_text_regions(&last);
         let typing = moving_square(830, 660);
-        assert!(typing.has_changed(&inside), "changing text must still delay translation");
+        assert!(
+            typing.has_changed(&inside),
+            "changing text must still delay translation"
+        );
     }
 
     #[test]
@@ -1031,5 +1096,4 @@ mod tests {
         assert!(first.mad(&second) < DELTA_THRESHOLD);
         assert!(second.has_changed(&first));
     }
-
 }

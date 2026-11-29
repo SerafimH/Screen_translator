@@ -13,9 +13,16 @@ pub const MIN_OCR_DIMENSION: u32 = 40;
 
 /// Gives tightly cropped lines enough background for the recognizer without
 /// stretching their glyphs. Large images are borrowed by the caller unchanged.
-pub fn pad_small_ocr_image(bgra: &[u8], width: u32, height: u32) -> Option<(Vec<u8>, u32, u32, u32)> {
-    if width == 0 || height == 0 || width.min(height) >= MIN_OCR_DIMENSION
-        || bgra.len() != width as usize * height as usize * 4 {
+pub fn pad_small_ocr_image(
+    bgra: &[u8],
+    width: u32,
+    height: u32,
+) -> Option<(Vec<u8>, u32, u32, u32)> {
+    if width == 0
+        || height == 0
+        || width.min(height) >= MIN_OCR_DIMENSION
+        || bgra.len() != width as usize * height as usize * 4
+    {
         return None;
     }
     let pad = (MIN_OCR_DIMENSION - width.min(height)).div_ceil(2).max(12);
@@ -25,9 +32,13 @@ pub fn pad_small_ocr_image(bgra: &[u8], width: u32, height: u32) -> Option<(Vec<
     let mut samples = 0usize;
     for y in 0..height {
         for x in 0..width {
-            if x != 0 && y != 0 && x + 1 != width && y + 1 != height { continue; }
+            if x != 0 && y != 0 && x + 1 != width && y + 1 != height {
+                continue;
+            }
             let pixel = ((y * width + x) * 4) as usize;
-            for c in 0..3 { histograms[c][bgra[pixel + c] as usize] += 1; }
+            for c in 0..3 {
+                histograms[c][bgra[pixel + c] as usize] += 1;
+            }
             samples += 1;
         }
     }
@@ -36,15 +47,21 @@ pub fn pad_small_ocr_image(bgra: &[u8], width: u32, height: u32) -> Option<(Vec<
         let mut count = 0;
         for (value, &frequency) in histograms[c].iter().enumerate() {
             count += frequency;
-            if count > samples / 2 { background[c] = value as u8; break; }
+            if count > samples / 2 {
+                background[c] = value as u8;
+                break;
+            }
         }
     }
     let mut padded = vec![0u8; padded_w as usize * padded_h as usize * 4];
-    for pixel in padded.chunks_exact_mut(4) { pixel.copy_from_slice(&background); }
+    for pixel in padded.as_chunks_mut::<4>().0 {
+        pixel.copy_from_slice(&background);
+    }
     for y in 0..height as usize {
         let source = y * width as usize * 4;
         let target = ((y + pad as usize) * padded_w as usize + pad as usize) * 4;
-        padded[target..target + width as usize * 4].copy_from_slice(&bgra[source..source + width as usize * 4]);
+        padded[target..target + width as usize * 4]
+            .copy_from_slice(&bgra[source..source + width as usize * 4]);
     }
     Some((padded, padded_w, padded_h, pad))
 }
@@ -175,6 +192,44 @@ pub fn invert_bgra(bgra: &[u8]) -> Vec<u8> {
     inverted
 }
 
+/// Recovers faint letters in small, low-contrast frames while ignoring isolated outliers.
+pub fn normalize_faint_text(bgra: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
+    let count = width as usize * height as usize;
+    if !(200..=1_500_000).contains(&count) || bgra.len() != count * 4 {
+        return None;
+    }
+    let pixels = bgra.as_chunks::<4>().0;
+    let luma = |pixel: &[u8; 4]| luma_from_bgr(pixel[0], pixel[1], pixel[2]);
+    let mut histogram = [0; 256];
+    for pixel in pixels {
+        histogram[luma(pixel) as usize] += 1;
+    }
+    let percentile = |index| {
+        let mut accumulated = 0;
+        histogram
+            .iter()
+            .position(|n| {
+                accumulated += n;
+                accumulated > index
+            })
+            .expect("percentile is within the image")
+    };
+    let low = percentile(count / 200);
+    let high = percentile(count - 1 - count / 200);
+    let range = high - low;
+    if !(3..=64).contains(&range) {
+        return None;
+    }
+    let dark_background = 2 * (percentile(count / 2) - low) < range;
+    let mut normalized = Vec::with_capacity(bgra.len());
+    for pixel in pixels {
+        let value = ((luma(pixel) as usize).clamp(low, high) - low) * 255 / range;
+        let gray = if dark_background { 255 - value } else { value } as u8;
+        normalized.extend_from_slice(&[gray, gray, gray, 255]);
+    }
+    Some(normalized)
+}
+
 /// Upscales an image buffer by `requested_scale` (clamped so output does not exceed `MAX_OCR_DIMENSION`),
 /// and applies contrast enhancement (S-curve contrast boost).
 ///
@@ -195,8 +250,7 @@ pub fn upscale_and_enhance_contrast(
     let scale = requested_scale.min(max_allowable_scale).max(1.0);
 
     let new_w = ((width as f32 * scale).round() as u32).clamp(1, MAX_OCR_DIMENSION);
-    let new_h =
-        ((height as f32 * scale).round() as u32).clamp(1, MAX_OCR_DIMENSION);
+    let new_h = ((height as f32 * scale).round() as u32).clamp(1, MAX_OCR_DIMENSION);
 
     let mut dst = vec![0u8; (new_w * new_h * 4) as usize];
     let x_ratio = (width as f32 - 1.0) / (new_w as f32 - 1.0).max(1.0);
@@ -268,7 +322,8 @@ mod tests {
 
     #[test]
     fn tiny_line_upscale_does_not_stretch_height_independently() {
-        let (_, width, height, scale) = upscale_and_enhance_contrast(&[128; 100 * 8 * 4], 100, 8, 2.0);
+        let (_, width, height, scale) =
+            upscale_and_enhance_contrast(&[128; 100 * 8 * 4], 100, 8, 2.0);
         assert_eq!((width, height, scale), (200, 16, 2.0));
     }
 
@@ -371,5 +426,4 @@ mod tests {
         }
         assert_eq!(ocr_dimensions(1000, 360, MAX_OCR_DIMENSION), (1000, 360));
     }
-
 }

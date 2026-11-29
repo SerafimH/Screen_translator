@@ -13,6 +13,7 @@ import logging
 import math
 import os
 import re
+import stat
 import sys
 import time
 import unicodedata
@@ -894,7 +895,7 @@ def save_ocr_debug_dump(
         os.makedirs(debug_dir, exist_ok=True)
 
         timestamp_str = time.strftime("%Y%m%d_%H%M%S")
-        run_name = f"frame_{timestamp_str}_{req_id}"
+        run_name = f"frame_{timestamp_str}_{int(req_id)}"
         frame_dir = os.path.join(debug_dir, run_name)
         os.makedirs(frame_dir, exist_ok=True)
 
@@ -934,11 +935,16 @@ def save_ocr_debug_dump(
             cv2.imwrite(annotated_path, annotated)
 
         # Хранить не более MAX_DEBUG_RUNS последних наборов файлов
-        existing = [
-            os.path.join(debug_dir, d)
-            for d in os.listdir(debug_dir)
-            if os.path.isdir(os.path.join(debug_dir, d))
-        ]
+        with os.scandir(debug_dir) as entries:
+            existing = [
+                entry.path
+                for entry in entries
+                if re.fullmatch(r"frame_[0-9]{8}_[0-9]{6}_[0-9]+", entry.name)
+                and entry.is_dir(follow_symlinks=False)
+                and not (getattr(entry.stat(follow_symlinks=False), "st_file_attributes", 0)
+                         & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+                and os.path.isfile(os.path.join(entry.path, "result.json"))
+            ]
         if len(existing) > MAX_DEBUG_RUNS:
             existing.sort(key=os.path.getctime)
             for old_dir in existing[: len(existing) - MAX_DEBUG_RUNS]:

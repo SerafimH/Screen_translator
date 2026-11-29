@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -120,53 +120,70 @@ pub fn strip_ansi_codes(s: &str) -> String {
 
 fn is_empty_detection_notice(line: &str) -> bool {
     line.contains("[WARNING]")
-        && line.trim_end().ends_with("The text detection result is empty")
+        && line
+            .trim_end()
+            .ends_with("The text detection result is empty")
 }
 
-/// Resolves a relative or absolute path, checking current working directory,
-/// executable directory, and parent project directories.
-pub fn resolve_helper_path(path_str: &str) -> Option<std::path::PathBuf> {
-    let p = Path::new(path_str);
-    if p.is_absolute() && p.exists() {
-        return Some(p.to_path_buf());
-    }
-
-    // 1. Check relative to current working directory
-    if p.exists() {
-        return Some(p.to_path_buf());
-    }
-
-    // 2. Check relative to executable directory and its ancestors
-    if let Ok(current_exe) = std::env::current_exe()
-        && let Some(exe_dir) = current_exe.parent()
+/// Resolve configured interpreters relative to the installation. Paths such as
+/// Windows drive-relative paths depend on the process working directory.
+fn interpreter_path(root: &Path, path: &Path) -> Result<PathBuf, String> {
+    let path = if path.is_absolute() {
+        path.to_path_buf()
+    } else if path
+        .components()
+        .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
     {
-        let candidate = exe_dir.join(p);
-        if candidate.exists() {
-            return Some(candidate);
+        root.join(path)
+    } else {
+        return Err("python_path must be absolute or relative to the application directory".into());
+    };
+    if path.is_file() {
+        Ok(path)
+    } else {
+        Err(format!("Python interpreter not found: {}", path.display()))
+    }
+}
+
+fn helper_command(exe_dir: &Path, root: &Path, cfg: &AppConfig) -> Result<Command, String> {
+    let python = Path::new(&cfg.python_path);
+    let standalone = if let Some(value) = &cfg.helper_path {
+        let path = Path::new(value);
+        if !path.is_absolute() || !path.is_file() {
+            return Err("helper_path must be an absolute path to an existing OCR helper".into());
         }
-        if let Some(parent1) = exe_dir.parent() {
-            let candidate1 = parent1.join(p);
-            if candidate1.exists() {
-                return Some(candidate1);
-            }
-            if let Some(parent2) = parent1.parent() {
-                let candidate2 = parent2.join(p);
-                if candidate2.exists() {
-                    return Some(candidate2);
-                }
-            }
+        Some(path.to_path_buf())
+    } else if python.is_absolute() {
+        None
+    } else {
+        let mut candidates = vec![exe_dir.join("ocr_helper.exe")];
+        if exe_dir != root {
+            // PyInstaller writes development builds to dist/ in the source tree.
+            candidates.extend(
+                [
+                    "ocr_helper.exe",
+                    "ocr_helper/ocr_helper.exe",
+                    "dist/ocr_helper.exe",
+                ]
+                .map(|path| root.join(path)),
+            );
         }
+        candidates.into_iter().find(|path| path.is_file())
+    };
+    if let Some(exe) = standalone {
+        let mut cmd = Command::new(&exe);
+        cmd.current_dir(exe.parent().expect("an absolute file has a parent"));
+        return Ok(cmd);
     }
 
-    // 3. Check common relative fallbacks
-    for prefix in &["../", "../../", "../../../"] {
-        let candidate = Path::new(prefix).join(p);
-        if candidate.exists() {
-            return Some(candidate);
-        }
+    let python = interpreter_path(root, python)?;
+    let script = root.join("ocr_helper/server.py");
+    if !script.is_file() {
+        return Err(format!("OCR helper script not found: {}", script.display()));
     }
-
-    None
+    let mut cmd = Command::new(python);
+    cmd.arg(script).current_dir(root);
+    Ok(cmd)
 }
 
 /// Converts BGRA8 frame pixels to raw BGR bytes (B, G, R order).
@@ -255,9 +272,9 @@ pub struct OcrHelperClient {
 }
 
 impl OcrHelperClient {
-    /// Spawns the python helper process in the background, waits for ready event asynchronously
-    /// without blocking the caller or UI thread, and binds the process to a Windows Job Object.
+    /// Warm up the helper for Auto/RapidOCR. WinRT can start it on demand.
     pub fn new(config: Arc<Mutex<AppConfig>>) -> Arc<Self> {
+        let warm_up = config.lock().unwrap_or_else(|e| e.into_inner()).ocr_engine != OcrMode::WinRt;
         let client = Arc::new(Self {
             session: tokio::sync::Mutex::new(None),
             config,
@@ -269,10 +286,12 @@ impl OcrHelperClient {
             next_id: AtomicU64::new(1),
         });
 
-        let client_clone = client.clone();
-        tokio::spawn(async move {
-            client_clone.init_session().await;
-        });
+        if warm_up {
+            let client_clone = client.clone();
+            tokio::spawn(async move {
+                client_clone.init_session().await;
+            });
+        }
 
         client
     }
@@ -299,7 +318,10 @@ impl OcrHelperClient {
                 }
             }
         }
-        let mut guard = RestartGuard { attempted: &self.restart_attempted, completed: false };
+        let mut guard = RestartGuard {
+            attempted: &self.restart_attempted,
+            completed: false,
+        };
         info!("Attempting one restart of OCR helper process...");
         initialize.await;
         guard.completed = true;
@@ -323,95 +345,24 @@ impl OcrHelperClient {
         self.is_ready.store(false, Ordering::SeqCst);
         self.is_available.store(false, Ordering::SeqCst);
 
-        let (raw_python_path, raw_server_path, ocr_engine, ocr_lang) = {
+        let (launch, ocr_lang) = {
             let cfg = self.config.lock().unwrap_or_else(|e| e.into_inner());
             (
-                cfg.python_path.clone(),
-                "ocr_helper/server.py".to_string(),
-                cfg.ocr_engine,
+                crate::types::application_dirs()
+                    .and_then(|(exe_dir, root)| helper_command(&exe_dir, &root, &cfg)),
                 cfg.ocr_lang.clone(),
             )
         };
-
-        // 1. Check for standalone compiled binary (ocr_helper.exe)
-        let standalone_exe = resolve_helper_path("ocr_helper.exe")
-            .or_else(|| resolve_helper_path("ocr_helper/ocr_helper.exe"))
-            .or_else(|| resolve_helper_path("dist/ocr_helper.exe"));
-
-        let mut cmd = if let Some(exe_path) = standalone_exe {
-            info!(
-                "Spawning standalone OCR helper binary: '{}'...",
-                exe_path.display()
-            );
-            let mut c = Command::new(&exe_path);
-            if let Some(parent) = exe_path.parent()
-                && !parent.as_os_str().is_empty()
-            {
-                c.current_dir(parent);
-            }
-            c
-        } else {
-            // 2. Check for Python interpreter and script
-            let python_path = match resolve_helper_path(&raw_python_path) {
-                Some(p) => p,
-                None => {
-                    if !self.has_warned.swap(true, Ordering::Relaxed) {
-                        if ocr_engine != OcrMode::WinRt {
-                            warn!(
-                                "OCR helper binary ('ocr_helper.exe') or Python interpreter at '{}' not found. Run ocr_helper/setup.ps1 first. Falling back to WinRT.",
-                                raw_python_path
-                            );
-                        } else {
-                            info!(
-                                "Native WinRT OCR active. (OCR helper not found at '{}' or 'ocr_helper.exe').",
-                                raw_python_path
-                            );
-                        }
-                    }
-                    self.is_available.store(false, Ordering::SeqCst);
-                    self.is_ready.store(false, Ordering::SeqCst);
-                    return;
+        let mut cmd = match launch {
+            Ok(cmd) => cmd,
+            Err(message) => {
+                if !self.has_warned.swap(true, Ordering::Relaxed) {
+                    warn!("OCR helper unavailable: {message}");
                 }
-            };
-
-            let server_path = match resolve_helper_path(&raw_server_path) {
-                Some(p) => p,
-                None => {
-                    if !self.has_warned.swap(true, Ordering::Relaxed) {
-                        if ocr_engine != OcrMode::WinRt {
-                            warn!(
-                                "OCR helper script not found at '{}'. Falling back to WinRT.",
-                                raw_server_path
-                            );
-                        } else {
-                            info!(
-                                "OCR helper script not found at '{}'. Using native WinRT.",
-                                raw_server_path
-                            );
-                        }
-                    }
-                    self.is_available.store(false, Ordering::SeqCst);
-                    self.is_ready.store(false, Ordering::SeqCst);
-                    return;
-                }
-            };
-
-            info!(
-                "Spawning OCR helper process: '{}' '{}'...",
-                python_path.display(),
-                server_path.display()
-            );
-
-            let mut c = Command::new(&python_path);
-            c.arg(&server_path);
-            if let Some(parent) = server_path.parent()
-                && let Some(root) = parent.parent()
-                && !root.as_os_str().is_empty()
-            {
-                c.current_dir(root);
+                return;
             }
-            c
         };
+        info!("Starting OCR helper: {:?}", cmd.as_std().get_program());
 
         // Model loading belongs to the 30-second initialization budget, not
         // the shorter per-frame recognition timeout. This applies to both the
@@ -671,7 +622,9 @@ impl OcrHelperClient {
 
         *session_guard = Some(writing_session);
         self.is_available.store(true, Ordering::SeqCst);
-        let session = session_guard.as_mut().expect("completed write restores the session");
+        let session = session_guard
+            .as_mut()
+            .expect("completed write restores the session");
 
         // Read JSON response in a loop, skipping any stale responses from cancelled previous requests
         let deadline = tokio::time::Instant::now() + Duration::from_millis(timeout_ms);
@@ -821,7 +774,11 @@ impl OcrHelperClient {
     }
 }
 
-fn recognized_helper_word(w: HelperWordJson, offset_x: i32, offset_y: i32) -> Option<RecognizedWord> {
+fn recognized_helper_word(
+    w: HelperWordJson,
+    offset_x: i32,
+    offset_y: i32,
+) -> Option<RecognizedWord> {
     let w_text = w.text.trim();
     if w_text.is_empty() || w.bbox.iter().flatten().any(|value| !value.is_finite()) {
         return None;
@@ -863,8 +820,8 @@ fn char_weight(c: char) -> f32 {
         0.5
     } else {
         match c {
-            'i' | 'l' | 'I' | 'j' | 't' | 'f' | 'r' | '!' | '.' | ',' | '\'' | ':' | ';'
-            | '|' | '1' => 0.55,
+            'i' | 'l' | 'I' | 'j' | 't' | 'f' | 'r' | '!' | '.' | ',' | '\'' | ':' | ';' | '|'
+            | '1' => 0.55,
             'm' | 'w' | 'M' | 'W' => 1.4,
             _ => 1.0,
         }
@@ -884,7 +841,11 @@ pub fn split_line_words_proportionate(text: &str, line_rect: ScreenRect) -> Vec<
     let mut char_cursor = 0usize;
 
     for w_str in text.split_whitespace() {
-        if let Some(pos) = text.chars().skip(char_cursor).position(|c| !c.is_whitespace()) {
+        if let Some(pos) = text
+            .chars()
+            .skip(char_cursor)
+            .position(|c| !c.is_whitespace())
+        {
             for c in text.chars().skip(char_cursor).take(pos) {
                 cum_weight += char_weight(c);
             }
@@ -892,8 +853,8 @@ pub fn split_line_words_proportionate(text: &str, line_rect: ScreenRect) -> Vec<
         }
 
         let w_weight: f32 = w_str.chars().map(char_weight).sum();
-        let word_x = line_rect.x
-            + ((cum_weight / total_weight) * line_rect.width as f32).round() as i32;
+        let word_x =
+            line_rect.x + ((cum_weight / total_weight) * line_rect.width as f32).round() as i32;
         let word_w = ((w_weight / total_weight) * line_rect.width as f32)
             .round()
             .max(1.0) as i32;
@@ -919,27 +880,43 @@ mod tests {
     #[test]
     fn empty_detection_is_a_diagnostic_notice_and_other_warnings_stay_visible() {
         assert!(is_empty_detection_notice(
-            "[WARNING] main.py:164: The text detection result is empty"));
-        assert!(!is_empty_detection_notice("[WARNING] Failed to load OCR model"));
-        assert!(!is_empty_detection_notice("[ERROR] The text detection result is empty"));
+            "[WARNING] main.py:164: The text detection result is empty"
+        ));
         assert!(!is_empty_detection_notice(
-            "[WARNING] The text detection result is empty because a model failed"));
+            "[WARNING] Failed to load OCR model"
+        ));
+        assert!(!is_empty_detection_notice(
+            "[ERROR] The text detection result is empty"
+        ));
+        assert!(!is_empty_detection_notice(
+            "[WARNING] The text detection result is empty because a model failed"
+        ));
     }
 
     #[test]
     fn helper_word_confidence_and_detected_geometry_survive_conversion() {
         for score in [Some(0.01), Some(0.99), None] {
-            let word = recognized_helper_word(HelperWordJson {
-                text: " target ".to_string(), score,
-                bbox: [[10.0, 20.0], [60.0, 20.0], [60.0, 40.0], [10.0, 40.0]],
-            }, -300, 500).unwrap();
+            let word = recognized_helper_word(
+                HelperWordJson {
+                    text: " target ".to_string(),
+                    score,
+                    bbox: [[10.0, 20.0], [60.0, 20.0], [60.0, 40.0], [10.0, 40.0]],
+                },
+                -300,
+                500,
+            )
+            .unwrap();
             assert_eq!(word.confidence, score);
             assert!(!word.is_estimated);
             assert_eq!(word.text, "target");
             assert_eq!(word.rect, ScreenRect::new(-290, 520, 50, 20));
         }
         let guessed = split_line_words_proportionate("Hello world", ScreenRect::new(0, 0, 100, 20));
-        assert!(guessed.iter().all(|word| word.is_estimated && word.confidence.is_none()));
+        assert!(
+            guessed
+                .iter()
+                .all(|word| word.is_estimated && word.confidence.is_none())
+        );
     }
 
     #[test]
@@ -947,11 +924,25 @@ mod tests {
         for bbox in [
             [[10.0, 20.0]; 4],
             [[f32::NAN, 20.0], [60.0, 20.0], [60.0, 40.0], [10.0, 40.0]],
-            [[10.0, f32::INFINITY], [60.0, 20.0], [60.0, 40.0], [10.0, 40.0]],
+            [
+                [10.0, f32::INFINITY],
+                [60.0, 20.0],
+                [60.0, 40.0],
+                [10.0, 40.0],
+            ],
         ] {
-            assert!(recognized_helper_word(HelperWordJson {
-                text: "word".to_string(), score: Some(0.99), bbox,
-            }, 0, 0).is_none());
+            assert!(
+                recognized_helper_word(
+                    HelperWordJson {
+                        text: "word".to_string(),
+                        score: Some(0.99),
+                        bbox,
+                    },
+                    0,
+                    0
+                )
+                .is_none()
+            );
         }
     }
 
@@ -1054,9 +1045,93 @@ mod tests {
     }
 
     #[test]
-    fn test_resolve_helper_path_finds_existing_files() {
-        let py = resolve_helper_path("ocr_helper/server.py");
-        assert!(py.is_some(), "Must resolve ocr_helper/server.py");
+    fn helper_interpreter_rejects_paths_depending_on_working_directory() {
+        let (_, root) = crate::types::application_dirs().unwrap();
+        for path in [r"..\python.exe", r"C:python.exe", r"\python.exe"] {
+            assert!(interpreter_path(&root, Path::new(path)).is_err());
+        }
+        let script = root.join("ocr_helper/server.py");
+        assert_eq!(
+            interpreter_path(&root, Path::new("ocr_helper/server.py")).unwrap(),
+            script
+        );
+    }
+
+    #[test]
+    fn helper_command_honors_installation_and_explicit_overrides() {
+        let root = std::env::temp_dir().join(format!(
+            "ocr-helper-paths-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let install = root.join("install");
+        let dev_exe_dir = install.join("target/release");
+        std::fs::create_dir_all(&dev_exe_dir).unwrap();
+        std::fs::create_dir(install.join("dist")).unwrap();
+        std::fs::create_dir(install.join("ocr_helper")).unwrap();
+        let parent_exe = root.join("ocr_helper.exe");
+        let dev_exe = install.join("dist/ocr_helper.exe");
+        let bundled = install.join("ocr_helper.exe");
+        let adjacent = dev_exe_dir.join("ocr_helper.exe");
+        let script = install.join("ocr_helper/server.py");
+        let python = root.join("python.exe");
+        for path in [&parent_exe, &dev_exe, &script, &python] {
+            std::fs::write(path, b"").unwrap();
+        }
+
+        let mut cfg = AppConfig::default();
+        assert!(helper_command(&install, &install, &cfg).is_err());
+        let program = |cmd: Command| PathBuf::from(cmd.as_std().get_program());
+        assert_eq!(
+            program(helper_command(&dev_exe_dir, &install, &cfg).unwrap()),
+            dev_exe
+        );
+        std::fs::write(&bundled, b"").unwrap();
+        std::fs::write(&adjacent, b"").unwrap();
+        assert_eq!(
+            program(helper_command(&install, &install, &cfg).unwrap()),
+            bundled
+        );
+        assert_eq!(
+            program(helper_command(&dev_exe_dir, &install, &cfg).unwrap()),
+            adjacent
+        );
+
+        cfg.python_path = python.to_str().unwrap().to_owned();
+        let cmd = helper_command(&install, &install, &cfg).unwrap();
+        assert_eq!(
+            cmd.as_std().get_args().collect::<Vec<_>>(),
+            vec![script.as_os_str()]
+        );
+        assert_eq!(program(cmd), python);
+        cfg.helper_path = Some(parent_exe.to_str().unwrap().to_owned());
+        assert_eq!(
+            program(helper_command(&install, &install, &cfg).unwrap()),
+            parent_exe
+        );
+        for path in [
+            "ocr_helper.exe".to_owned(),
+            root.join("missing.exe").to_str().unwrap().to_owned(),
+        ] {
+            cfg.helper_path = Some(path);
+            assert!(helper_command(&install, &install, &cfg).is_err());
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn native_mode_does_not_launch_helper_on_startup() {
+        // No Tokio runtime here: spawning a warm-up would panic.
+        let cfg = AppConfig {
+            ocr_engine: OcrMode::WinRt,
+            ..AppConfig::default()
+        };
+        let helper = OcrHelperClient::new(Arc::new(Mutex::new(cfg)));
+        assert!(!helper.is_ready());
+        assert!(!helper.is_initializing.load(Ordering::SeqCst));
     }
 
     #[test]
@@ -1160,10 +1235,12 @@ mod tests {
         let (started_tx, started_rx) = tokio::sync::oneshot::channel();
         let pending_client = client.clone();
         let pending = tokio::spawn(async move {
-            pending_client.restart_session_with(async {
-                started_tx.send(()).unwrap();
-                std::future::pending::<()>().await;
-            }).await;
+            pending_client
+                .restart_session_with(async {
+                    started_tx.send(()).unwrap();
+                    std::future::pending::<()>().await;
+                })
+                .await;
         });
         started_rx.await.unwrap();
         assert!(client.restart_attempted.load(Ordering::SeqCst));
@@ -1172,10 +1249,18 @@ mod tests {
         assert!(!client.restart_attempted.load(Ordering::SeqCst));
 
         let mut attempts = 0;
-        client.restart_session_with(async { attempts += 1; }).await;
+        client
+            .restart_session_with(async {
+                attempts += 1;
+            })
+            .await;
         assert_eq!(attempts, 1, "The next request must enter initialization");
         // An actual completed failure keeps the existing one-attempt limit.
-        client.restart_session_with(async { attempts += 1; }).await;
+        client
+            .restart_session_with(async {
+                attempts += 1;
+            })
+            .await;
         assert_eq!(attempts, 1);
     }
 
@@ -1217,7 +1302,8 @@ mod tests {
     #[tokio::test]
     async fn test_manga_fixtures_rapidocr_integration() {
         let mut config = AppConfig::default();
-        if resolve_helper_path(&config.python_path).is_none() {
+        let (_, root) = crate::types::application_dirs().unwrap();
+        if interpreter_path(&root, Path::new(&config.python_path)).is_err() {
             let output = Command::new("python")
                 .args(["-X", "utf8", "-c", "import sys; print(sys.executable)"])
                 .creation_flags(CREATE_NO_WINDOW)
@@ -1247,7 +1333,9 @@ mod tests {
 
         let load_frame = |rel_path: &str| -> CapturedFrame {
             let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(rel_path);
-            let img = image::open(&path).expect("OCR fixture must load").to_rgba8();
+            let img = image::open(&path)
+                .expect("OCR fixture must load")
+                .to_rgba8();
             let (width, height) = (img.width(), img.height());
             let mut bgra = Vec::with_capacity((width * height * 4) as usize);
             for pixel in img.pixels() {
@@ -1268,35 +1356,100 @@ mod tests {
         // 1. Fixture: please_follow.png
         {
             let frame = load_frame("tests/fixtures/ocr/please_follow.png");
-            let (blocks, _) = client.recognize_with_raw(&frame, "en").await.expect("OCR must succeed");
-            let full_text = blocks.iter().map(|b| b.text.as_str()).collect::<Vec<_>>().join(" ");
-            assert!(full_text.contains("PLEASE"), "Must contain PLEASE: {}", full_text);
-            assert!(full_text.contains("FOLLOW"), "Must contain FOLLOW: {}", full_text);
-            assert!(full_text.contains("INSTRUCTIONS"), "Must contain INSTRUCTIONS: {}", full_text);
-            assert!(!full_text.contains("4EASE"), "Must NOT contain 4EASE artifact: {}", full_text);
+            let (blocks, _) = client
+                .recognize_with_raw(&frame, "en")
+                .await
+                .expect("OCR must succeed");
+            let full_text = blocks
+                .iter()
+                .map(|b| b.text.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            assert!(
+                full_text.contains("PLEASE"),
+                "Must contain PLEASE: {}",
+                full_text
+            );
+            assert!(
+                full_text.contains("FOLLOW"),
+                "Must contain FOLLOW: {}",
+                full_text
+            );
+            assert!(
+                full_text.contains("INSTRUCTIONS"),
+                "Must contain INSTRUCTIONS: {}",
+                full_text
+            );
+            assert!(
+                !full_text.contains("4EASE"),
+                "Must NOT contain 4EASE artifact: {}",
+                full_text
+            );
         }
 
         // 2. Fixture: utube_shorts.png
         {
             let frame = load_frame("tests/fixtures/ocr/utube_shorts.png");
-            let (blocks, _) = client.recognize_with_raw(&frame, "en").await.expect("OCR must succeed");
-            let full_text = blocks.iter().map(|b| b.text.as_str()).collect::<Vec<_>>().join(" ");
-            assert!(full_text.contains("LET'S") || full_text.contains("POST"), "Must contain LET'S/POST: {}", full_text);
+            let (blocks, _) = client
+                .recognize_with_raw(&frame, "en")
+                .await
+                .expect("OCR must succeed");
+            let full_text = blocks
+                .iter()
+                .map(|b| b.text.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            assert!(
+                full_text.contains("LET'S") || full_text.contains("POST"),
+                "Must contain LET'S/POST: {}",
+                full_text
+            );
             assert!(full_text.contains("ON"), "Must contain ON: {}", full_text);
-            assert!(full_text.contains("UTUBE"), "Must contain UTUBE: {}", full_text);
-            assert!(full_text.contains("SHORTS"), "Must contain SHORTS: {}", full_text);
-            assert!(!full_text.contains("bN"), "Must NOT contain bN artifact: {}", full_text);
+            assert!(
+                full_text.contains("UTUBE"),
+                "Must contain UTUBE: {}",
+                full_text
+            );
+            assert!(
+                full_text.contains("SHORTS"),
+                "Must contain SHORTS: {}",
+                full_text
+            );
+            assert!(
+                !full_text.contains("bN"),
+                "Must NOT contain bN artifact: {}",
+                full_text
+            );
         }
 
         // 3. Fixture: new_era_white_glow.png
         {
             let frame = load_frame("tests/fixtures/ocr/new_era_white_glow.png");
-            let (blocks, _) = client.recognize_with_raw(&frame, "en").await.expect("OCR must succeed");
-            let full_text = blocks.iter().map(|b| b.text.as_str()).collect::<Vec<_>>().join(" ");
+            let (blocks, _) = client
+                .recognize_with_raw(&frame, "en")
+                .await
+                .expect("OCR must succeed");
+            let full_text = blocks
+                .iter()
+                .map(|b| b.text.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
             assert!(full_text.contains("HAS"), "Must contain HAS: {}", full_text);
-            assert!(full_text.contains("ENTERED"), "Must contain ENTERED: {}", full_text);
-            assert!(full_text.contains("NEW ERA"), "Must contain NEW ERA: {}", full_text);
-            assert!(!full_text.contains("•PA"), "Must NOT contain •PA artifact: {}", full_text);
+            assert!(
+                full_text.contains("ENTERED"),
+                "Must contain ENTERED: {}",
+                full_text
+            );
+            assert!(
+                full_text.contains("NEW ERA"),
+                "Must contain NEW ERA: {}",
+                full_text
+            );
+            assert!(
+                !full_text.contains("•PA"),
+                "Must NOT contain •PA artifact: {}",
+                full_text
+            );
         }
 
         // Font normalization must preserve real word boxes at fixed screenshot
@@ -1308,17 +1461,36 @@ mod tests {
             let mut frame = load_frame(&format!("tests/fixtures/ocr/{fixture}"));
             frame.offset_x = -900;
             frame.offset_y = 200;
-            let blocks = client.recognize(&frame, "en").await.expect("lettering OCR must succeed");
-            let text = blocks.iter().map(|b| b.text.as_str()).collect::<Vec<_>>().join(" ");
+            let blocks = client
+                .recognize(&frame, "en")
+                .await
+                .expect("lettering OCR must succeed");
+            let text = blocks
+                .iter()
+                .map(|b| b.text.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
             assert_eq!(text, "WAIT! WE HAVE TO GET OUT OF HERE!", "{fixture}");
             let target = crate::types::find_text_under_cursor(
-                &blocks, px + frame.offset_x, py + frame.offset_y,
-            ).expect("normalized lettering must remain under the original cursor position");
+                &blocks,
+                px + frame.offset_x,
+                py + frame.offset_y,
+            )
+            .expect("normalized lettering must remain under the original cursor position");
             assert_eq!(target.word_text.as_deref(), Some("HAVE"), "{fixture}");
-            assert!(!target.word_is_estimated, "font normalization must keep detected geometry");
-            assert!(crate::types::find_text_under_cursor(
-                &blocks, frame.offset_x + 10, frame.offset_y + 10,
-            ).is_none(), "background must not become a word: {fixture}");
+            assert!(
+                !target.word_is_estimated,
+                "font normalization must keep detected geometry"
+            );
+            assert!(
+                crate::types::find_text_under_cursor(
+                    &blocks,
+                    frame.offset_x + 10,
+                    frame.offset_y + 10,
+                )
+                .is_none(),
+                "background must not become a word: {fixture}"
+            );
         }
     }
 
@@ -1339,7 +1511,8 @@ mod tests {
         let session = ProcessSession {
             stdin: child.stdin.take().unwrap(),
             stdout_lines: BufReader::new(child.stdout.take().unwrap()).lines(),
-            _child: child, _job: job,
+            _child: child,
+            _job: job,
         };
         *client.session.lock().await = Some(session);
         client.is_ready.store(true, Ordering::SeqCst);
@@ -1347,17 +1520,22 @@ mod tests {
         let requester = client.clone();
         let task = tokio::spawn(async move {
             let frame = CapturedFrame {
-                bgra_bytes: vec![0; 1000 * 1000 * 4], width: 1000, height: 1000,
-                offset_x: 0, offset_y: 0,
+                bgra_bytes: vec![0; 1000 * 1000 * 4],
+                width: 1000,
+                height: 1000,
+                offset_x: 0,
+                offset_y: 0,
             };
             requester.recognize_raw_lines_with_raw(&frame, "en").await
         });
-        let line = tokio::time::timeout(Duration::from_secs(5), ack.next_line()).await.unwrap().unwrap();
+        let line = tokio::time::timeout(Duration::from_secs(5), ack.next_line())
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(line.as_deref(), Some("header"));
         task.abort();
         assert!(task.await.unwrap_err().is_cancelled());
         assert!(client.session.lock().await.is_none());
         assert!(!client.is_ready());
     }
-
 }
